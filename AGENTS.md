@@ -23,7 +23,6 @@ A Mac app that shows the blog's Daily AI news in the notch. `CLAUDE.md` is a sym
 ## Code
 
 - Nothing has been released to users yet. Don't keep backwards-compat shims or migrations. Explain what one does before removing it.
-- The feed's format belongs to the blog: `src/pages/daily/latest.json.ts` builds it and `content/daily/AGENTS.md` describes a day, in the blog repo. Take section names and colours from the feed, don't hardcode them.
 - Hover, clicks outside and timers follow the real pointer and real state, not SwiftUI view events. `NotchRootView` is rebuilt with `.id(renderToken)` after every change, and a rebuilt view reports `onHover(false)` with the pointer still on it. That made the pill flicker under a resting pointer.
 
 ## Verifying
