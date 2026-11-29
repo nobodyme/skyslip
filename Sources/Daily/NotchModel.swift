@@ -51,7 +51,9 @@ final class NotchModel: ObservableObject {
     /// space, where a pop would go unseen, so it waits until they're back.
     var canPop: () -> Bool = { true }
 
-    var peekHovered = false
+    /// Whether the pointer is over the panel right now. The peek stays while
+    /// it's being read. Set by NotchController from the real pointer position.
+    var isPointerOverPanel: () -> Bool = { false }
 
     private let preferences: Preferences
     private let client: FeedClient?
@@ -206,7 +208,7 @@ final class NotchModel: ObservableObject {
             try? await Task.sleep(for: .seconds(12))
             guard let self, !Task.isCancelled else { return }
             // Still being read: check again shortly.
-            if self.peekHovered { self.collapsePeekLater(); return }
+            if self.isPointerOverPanel() { self.collapsePeekLater(); return }
             if self.mode == .peek { self.collapse() }
         }
     }
