@@ -57,7 +57,7 @@ struct NotchMenu: View {
         }
         Toggle("Open at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.setEnabled($0) }))
         Divider()
-        Button("Quit Skyslip") { NSApp.terminate(nil) }
+        Button("Quit SkySlip") { NSApp.terminate(nil) }
     }
 }
 

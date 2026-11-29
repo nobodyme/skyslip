@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let preferences = Preferences()
         let cache = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Skyslip", isDirectory: true)
+            .appendingPathComponent("SkySlip", isDirectory: true)
         let client = FeedClient(url: preferences.feedURL, preferences: preferences, cacheDirectory: cache)
 
         model = NotchModel(preferences: preferences, client: client)

@@ -4,7 +4,7 @@ import Combine
 /// Test hooks for driving and capturing the real running app, without Screen
 /// Recording permission. Off unless launched with `SKYSLIP_DEBUG=1`:
 ///
-///   SKYSLIP_DEBUG=1 SKYSLIP_CAPTURE_DIR=/tmp/shots open build/Skyslip.app
+///   SKYSLIP_DEBUG=1 SKYSLIP_CAPTURE_DIR=/tmp/shots open build/SkySlip.app
 ///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture
 ///
 /// Each change saves what the panel is really drawing (the live view, not a

@@ -84,7 +84,7 @@ final class NotchModel: ObservableObject {
             let result = try await client.fetch()
             if result.changed || feed == nil { show(result.feed) } else { popIfDue() }
         } catch {
-            NSLog("Skyslip: couldn't fetch the feed: \(error)")
+            NSLog("SkySlip: couldn't fetch the feed: \(error)")
         }
     }
 

@@ -1,7 +1,7 @@
 import AppKit
 import SkyslipCore
 
-// Skyslip: the blog's Daily AI news in the notch.
+// SkySlip: the blog's Daily AI news in the notch.
 //
 //   Skyslip                     run the app (no Dock icon; lives in the notch)
 //   Skyslip --reset             forget what was read, so today pops again
