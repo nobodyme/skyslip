@@ -80,25 +80,31 @@ Useful while developing:
 
 ```sh
 # Read a local feed (e.g. from the blog's `npm run build`) instead of the live one
-open build/SkySlip.app --env SKYSLIP_FEED_URL=file:///path/to/blog/dist/daily/latest.json
+open build/SkySlip.app --env DAILY_FEED_URL=file:///path/to/blog/dist/daily/latest.json
 
 # Forget what was read, so today pops again
 open build/SkySlip.app --args --reset
 
 # Render every state to PNGs (for checks, PR screenshots and the ones in this README)
-.build/debug/Skyslip --snapshot /tmp/shots --feed Tests/SkyslipCoreTests/Fixtures/latest.json
+.build/debug/Daily --snapshot /tmp/shots --feed Tests/DailyCoreTests/Fixtures/latest.json
 
 # Drive and capture the real running app (debug builds of behaviour, no Screen Recording needed)
-open build/SkySlip.app --env SKYSLIP_DEBUG=1 --env SKYSLIP_CAPTURE_DIR=/tmp/live
+open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR=/tmp/live
 scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, capture
 
 # Redraw the app icon (Support/AppIcon.icns and docs/screenshots/icon.png) after changing scripts/make-icon.swift
 scripts/make-icon.sh
 ```
 
-To point an installed copy at another feed: `defaults write com.nobodyme.skyslip feedURL <url>`.
+To point an installed copy at another feed: `defaults write com.nobodyme.daily feedURL <url>`.
 
 *Open at login* is switched on at first launch when SkySlip runs from Applications. Builds run from `build/` leave your login items alone.
+
+### The product name
+
+"SkySlip" is only the packaging name. The code is called `Daily` (the `Daily` and `DailyCore` targets, the `Daily` binary, the bundle id `com.nobodyme.daily`, the `DAILY_*` variables), so none of it changes with the name.
+
+The name itself is set once, in `CFBundleName` and `CFBundleDisplayName` in [Support/Info.plist](Support/Info.plist). `scripts/bundle.sh`, the CI and release workflows and the app's Quit menu all read it from there, so the app, the zip and the release follow it. To rename, change those two values, then find and replace the name in the Markdown files.
 
 ## Releases
 

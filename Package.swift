@@ -2,16 +2,16 @@
 import PackageDescription
 
 let package = Package(
-    name: "Skyslip",
+    name: "Daily",
     platforms: [.macOS(.v14)],
     targets: [
         // Everything that isn't UI: the feed, when to pop, preferences, colours. Unit tested.
-        .target(name: "SkyslipCore"),
+        .target(name: "DailyCore"),
         // The menu-bar-less app: the notch panel and its SwiftUI views.
-        .executableTarget(name: "Skyslip", dependencies: ["SkyslipCore"]),
+        .executableTarget(name: "Daily", dependencies: ["DailyCore"]),
         .testTarget(
-            name: "SkyslipCoreTests",
-            dependencies: ["SkyslipCore"],
+            name: "DailyCoreTests",
+            dependencies: ["DailyCore"],
             resources: [.copy("Fixtures")]
         ),
     ]

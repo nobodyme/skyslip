@@ -50,10 +50,10 @@ public final class Preferences: @unchecked Sendable {
     }
 
     /// Where to read the feed from. Override with
-    /// `defaults write com.nobodyme.skyslip feedURL <url>` (a `file://` URL works too),
-    /// or the `SKYSLIP_FEED_URL` environment variable.
+    /// `defaults write com.nobodyme.daily feedURL <url>` (a `file://` URL works too),
+    /// or the `DAILY_FEED_URL` environment variable.
     public var feedURL: URL {
-        if let env = ProcessInfo.processInfo.environment["SKYSLIP_FEED_URL"], let url = URL(string: env) {
+        if let env = ProcessInfo.processInfo.environment["DAILY_FEED_URL"], let url = URL(string: env) {
             return url
         }
         if let saved = defaults.string(forKey: Key.feedURL), let url = URL(string: saved) {

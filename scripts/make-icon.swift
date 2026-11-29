@@ -1,5 +1,5 @@
-// Draws SkySlip's app icon: a dark screen with the notch at the top and the
-// four Daily section colours under it, the same mark as the blog's SkySlip page.
+// Draws the app icon: a dark screen with the notch at the top and the
+// four Daily section colours under it, the same mark as the product page on the blog.
 //
 //   swift scripts/make-icon.swift <out.iconset>        every size macOS wants
 //   swift scripts/make-icon.swift --png <out.png> <px> one square image

@@ -1,5 +1,5 @@
 import AppKit
-import SkyslipCore
+import DailyCore
 
 /// The notch's size and position on its screen. A Mac without a notch (an
 /// external display, an older MacBook) gets the same pill, centred under the
@@ -84,7 +84,7 @@ final class NotchModel: ObservableObject {
             let result = try await client.fetch()
             if result.changed || feed == nil { show(result.feed) } else { popIfDue() }
         } catch {
-            NSLog("SkySlip: couldn't fetch the feed: \(error)")
+            NSLog("couldn't fetch the feed: \(error)")
         }
     }
 
@@ -215,8 +215,8 @@ final class NotchModel: ObservableObject {
 
     /// A model frozen in one state, for rendering snapshots.
     static func preview(feed: Feed, mode: Mode, viewMode: ViewMode, cardIndex: Int = 0, dayIndex: Int = 0, unread: Bool) -> NotchModel {
-        let defaults = UserDefaults(suiteName: "skyslip-preview")!
-        defaults.removePersistentDomain(forName: "skyslip-preview")
+        let defaults = UserDefaults(suiteName: "daily-preview")!
+        defaults.removePersistentDomain(forName: "daily-preview")
         let preferences = Preferences(defaults: defaults)
         preferences.lastSeenDate = unread ? nil : feed.latest.date
         let model = NotchModel(preferences: preferences, client: nil)

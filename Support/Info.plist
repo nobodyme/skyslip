@@ -5,13 +5,15 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>SkySlip</string>
+	<string>Daily</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.nobodyme.skyslip</string>
+	<string>com.nobodyme.daily</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<!-- The product name people see. Everything else (bundle.sh, the release
+	     workflow, the Quit menu) reads it from here. -->
 	<key>CFBundleName</key>
 	<string>SkySlip</string>
 	<key>CFBundleDisplayName</key>

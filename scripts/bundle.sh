@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds build/SkySlip.app from the Swift package.
+# Builds build/<name>.app from the Swift package, <name> being CFBundleName in
+# Support/Info.plist (the product name).
 #
 #   scripts/bundle.sh                         ad-hoc signed, for this Mac
 #   SIGN_IDENTITY="Developer ID Application: …" scripts/bundle.sh
@@ -21,10 +22,12 @@ esac
 swift build -c release --arch arm64 --arch x86_64
 BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
 
-APP=build/SkySlip.app
+NAME="$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" Support/Info.plist)"
+EXECUTABLE="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" Support/Info.plist)"
+APP="build/$NAME.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN/Skyslip" "$APP/Contents/MacOS/SkySlip"
+cp "$BIN/Daily" "$APP/Contents/MacOS/$EXECUTABLE"
 cp Support/Info.plist "$APP/Contents/Info.plist"
 # The icon is drawn by scripts/make-icon.sh and committed.
 cp Support/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

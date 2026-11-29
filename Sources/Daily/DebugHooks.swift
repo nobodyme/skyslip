@@ -2,20 +2,20 @@ import AppKit
 import Combine
 
 /// Test hooks for driving and capturing the real running app, without Screen
-/// Recording permission. Off unless launched with `SKYSLIP_DEBUG=1`:
+/// Recording permission. Off unless launched with `DAILY_DEBUG=1`:
 ///
-///   SKYSLIP_DEBUG=1 SKYSLIP_CAPTURE_DIR=/tmp/shots open build/SkySlip.app
+///   DAILY_DEBUG=1 DAILY_CAPTURE_DIR=/tmp/shots open build/*.app
 ///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture
 ///
 /// Each change saves what the panel is really drawing (the live view, not a
-/// re-render) to SKYSLIP_CAPTURE_DIR.
+/// re-render) to DAILY_CAPTURE_DIR.
 @MainActor
 final class DebugHooks {
-    static let notification = Notification.Name("com.nobodyme.skyslip.debug")
+    static let notification = Notification.Name("com.nobodyme.daily.debug")
 
-    /// Appends a line to debug.log in SKYSLIP_CAPTURE_DIR.
+    /// Appends a line to debug.log in DAILY_CAPTURE_DIR.
     static func log(_ line: String) {
-        guard let dir = ProcessInfo.processInfo.environment["SKYSLIP_CAPTURE_DIR"] else { return }
+        guard let dir = ProcessInfo.processInfo.environment["DAILY_CAPTURE_DIR"] else { return }
         let file = URL(fileURLWithPath: dir).appendingPathComponent("debug.log")
         let data = Data("\(Date().timeIntervalSince1970) \(line)\n".utf8)
         if let handle = try? FileHandle(forWritingTo: file) {
@@ -34,14 +34,14 @@ final class DebugHooks {
     private var observer: NSObjectProtocol?
 
     static func installIfEnabled(model: NotchModel, panel: NSPanel) -> DebugHooks? {
-        guard ProcessInfo.processInfo.environment["SKYSLIP_DEBUG"] == "1" else { return nil }
+        guard ProcessInfo.processInfo.environment["DAILY_DEBUG"] == "1" else { return nil }
         return DebugHooks(model: model, panel: panel)
     }
 
     private init(model: NotchModel, panel: NSPanel) {
         self.model = model
         self.panel = panel
-        captureDir = ProcessInfo.processInfo.environment["SKYSLIP_CAPTURE_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        captureDir = ProcessInfo.processInfo.environment["DAILY_CAPTURE_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let captureDir { try? FileManager.default.createDirectory(at: captureDir, withIntermediateDirectories: true) }
 
         observer = DistributedNotificationCenter.default().addObserver(forName: Self.notification, object: nil, queue: .main) { [weak self] note in
