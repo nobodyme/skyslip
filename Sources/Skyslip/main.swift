@@ -1,0 +1,24 @@
+import AppKit
+import SkyslipCore
+
+// Skyslip: the blog's Daily AI news in the notch.
+//
+//   Skyslip                     run the app (no Dock icon; lives in the notch)
+//   Skyslip --reset             forget what was read, so today pops again
+//   Skyslip --snapshot <dir>    render every state to PNGs and exit (for checks and PRs)
+
+MainActor.assumeIsolated {
+    let arguments = CommandLine.arguments
+    if let index = arguments.firstIndex(of: "--snapshot") {
+        exit(Snapshot.run(arguments: Array(arguments[(index + 1)...])))
+    }
+    if arguments.contains("--reset") {
+        Preferences().resetReadState()
+    }
+
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    app.run()
+}

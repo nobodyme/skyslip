@@ -1,0 +1,440 @@
+import AppKit
+import SkyslipCore
+import SwiftUI
+
+/// Everything drawn in the panel: a black shape that grows out of the notch,
+/// with the current mode's content inside.
+struct NotchRootView: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        let size = model.mode == .hidden
+            ? CGSize(width: model.geometry.notchWidth, height: model.geometry.notchHeight)
+            : NotchLayout.size(for: model.mode, geometry: model.geometry)
+        let shape = NotchShape(radius: NotchLayout.cornerRadius(for: model.mode))
+        ZStack(alignment: .top) {
+            if model.mode != .hidden || model.geometry.hasNotch {
+                shape.fill(Color.black)
+            }
+            content
+                .transition(.opacity.animation(.easeOut(duration: 0.15)))
+        }
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .clipShape(shape)
+        .id(model.renderToken)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.mode)
+        .animation(.easeOut(duration: 0.2), value: model.viewMode)
+        .environment(\.openURL, OpenURLAction { url in
+            model.open(url)
+            return .handled
+        })
+        .contextMenu { NotchMenu(model: model) }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let feed = model.feed {
+            switch model.mode {
+            case .hidden: Color.clear
+            case .pill: PillView(model: model, day: feed.latest)
+            case .peek: PeekView(model: model, day: feed.latest)
+            case .expanded:
+                if let day = model.day { ExpandedView(model: model, feed: feed, day: day) }
+            }
+        }
+    }
+}
+
+/// Right-click anywhere on it. The app has no Dock icon or menu bar item, so
+/// this is where Quit lives.
+struct NotchMenu: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        Button("Check for news now") { Task { await model.refresh() } }
+        if let day = model.day {
+            Button("Open \(DayFormat.weekday(day.date)) on the blog") { model.open(day.url) }
+        }
+        Toggle("Open at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.setEnabled($0) }))
+        Divider()
+        Button("Quit Skyslip") { NSApp.terminate(nil) }
+    }
+}
+
+// MARK: - Pill
+
+/// The notch grows small wings: today's section colours on the left, the count
+/// on the right. Hover it to see it, click to pull the day down.
+struct PillView: View {
+    @ObservedObject var model: NotchModel
+    let day: Feed.Day
+
+    var body: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 3) {
+                ForEach(day.sections.filter { !$0.isPrompts }) { section in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(Color(hex: section.shades.first ?? "#8B949E"))
+                        .frame(width: 8, height: 8)
+                }
+            }
+            Spacer(minLength: model.geometry.hasNotch ? model.geometry.notchWidth + 8 : 12)
+            HStack(spacing: 6) {
+                if model.isUnread {
+                    Circle().fill(Theme.unreadDot).frame(width: 6, height: 6)
+                    Text("\(day.count) new")
+                } else {
+                    Text(DayFormat.weekdayShort(day.date))
+                }
+            }
+            .font(Theme.heading(12, .semibold))
+            .foregroundStyle(Theme.headline)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: model.geometry.notchHeight)
+        .contentShape(Rectangle())
+        .onTapGesture { model.expand() }
+        .onHover { inside in if !inside { model.leavePill() } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Daily AI news, \(day.count) stories for \(DayFormat.weekday(day.date))")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+// MARK: - Peek
+
+/// Once a day: the top story only, the same way List shows an item.
+struct PeekView: View {
+    @ObservedObject var model: NotchModel
+    let day: Feed.Day
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("DAILY · TOP STORY").kerning(0.6)
+                Spacer()
+                Text("+\(day.count - 1) more").font(Theme.body(12))
+            }
+            .font(Theme.body(12, .semibold))
+            .foregroundStyle(Theme.muted)
+
+            if let top = day.topStory {
+                ItemRow(model: model, item: top.item, colour: top.section.shades.first ?? "#8B949E")
+                    .lineLimit(4)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                Spacer()
+                Button { model.hideForToday() } label: {
+                    Text("Hide for today")
+                        .font(Theme.body(12))
+                        .foregroundStyle(Theme.gist)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .overlay(Capsule().stroke(Theme.border))
+                        .contentShape(Capsule())
+                }
+                Button { model.expand() } label: {
+                    Text("See all \(day.count)")
+                        .font(Theme.body(12, .semibold))
+                        .foregroundStyle(Theme.segmentBackground)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Theme.headline))
+                        .contentShape(Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, model.geometry.notchHeight + 10)
+        .padding(.bottom, 16)
+        .onHover { model.peekHovered = $0 }
+    }
+}
+
+// MARK: - Pulled down
+
+struct ExpandedView: View {
+    @ObservedObject var model: NotchModel
+    let feed: Feed
+    let day: Feed.Day
+
+    var body: some View {
+        VStack(spacing: 0) {
+            DayNav(model: model, feed: feed)
+                .padding(.top, model.geometry.notchHeight + 6)
+                .padding(.bottom, 10)
+            switch model.viewMode {
+            case .list: DailyList(model: model, day: day)
+            case .cards: DailyCards(model: model, day: day)
+            }
+        }
+        .id(day.date)
+        .transition(.opacity)
+        .animation(.easeOut(duration: 0.18), value: day.date)
+    }
+}
+
+/// The blog's day links either side of the List | Cards switch: "‹ Sat" to the
+/// day before, "Mon ›" to the day after, and "Today" once two or more days back.
+/// The last week pages inside the notch; before that, "‹" opens the blog.
+struct DayNav: View {
+    @ObservedObject var model: NotchModel
+    let feed: Feed
+
+    var body: some View {
+        ZStack {
+            HStack {
+                older
+                Spacer()
+                HStack(spacing: 14) {
+                    if let newer = feed.newer(than: model.dayIndex) {
+                        link("\(DayFormat.weekdayShort(feed.days[newer].date)) ›", help: "Next day, \(label(feed.days[newer].date))") { model.showNewerDay() }
+                    }
+                    if model.dayIndex >= 2 {
+                        link("Today", help: "Back to today (T)") { model.showToday() }
+                    }
+                }
+            }
+            HStack(spacing: 2) {
+                segment(.list, "List")
+                segment(.cards, "Cards")
+            }
+            .padding(3)
+            .background(Capsule().fill(Theme.segmentBackground))
+            .overlay(Capsule().stroke(Theme.border))
+        }
+        .padding(.horizontal, 24)
+    }
+
+    @ViewBuilder private var older: some View {
+        switch feed.older(than: model.dayIndex) {
+        case .day(let index):
+            link("‹ \(DayFormat.weekdayShort(feed.days[index].date))", help: "Previous day, \(label(feed.days[index].date))") { model.showOlderDay() }
+        case .blog(let earlier):
+            link("‹ \(DayFormat.weekdayShort(earlier.date)) ↗", help: "\(label(earlier.date)) on the blog") { model.showOlderDay() }
+        case .none:
+            EmptyView()
+        }
+    }
+
+    private func label(_ date: String) -> String { "\(DayFormat.weekday(date)) \(DayFormat.dayMonth(date))" }
+
+    private func link(_ title: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(Theme.body(12))
+            .foregroundStyle(Theme.muted)
+            .help(help)
+    }
+
+    private func segment(_ mode: ViewMode, _ label: String) -> some View {
+        let on = model.viewMode == mode
+        return Button { model.viewMode = mode } label: {
+            Text(label)
+                .font(Theme.body(12))
+                .foregroundStyle(on ? Theme.headline : Theme.muted)
+                .padding(.horizontal, 11)
+                .frame(height: 24)
+                .background(Capsule().fill(on ? Theme.segmentOn : Color.clear))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// List: the day as bulleted paragraphs under sticky section labels.
+struct DailyList: View {
+    @ObservedObject var model: NotchModel
+    let day: Feed.Day
+    @Environment(\.isSnapshot) private var isSnapshot
+
+    var body: some View {
+        if isSnapshot {
+            content.frame(maxHeight: .infinity, alignment: .top).clipped()
+        } else {
+            ScrollView { content }.scrollIndicators(.never)
+        }
+    }
+
+    private var content: some View {
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("DAILY · AI NEWS").kerning(0.6)
+                        .font(Theme.body(12, .semibold))
+                        .foregroundStyle(Theme.muted)
+                    Button { model.open(day.url) } label: {
+                        Text(DayFormat.weekday(day.date)).font(Theme.heading(24, .heavy)).foregroundColor(Theme.headline)
+                            + Text("  \(DayFormat.dayMonth(day.date))").font(Theme.body(15)).foregroundColor(Theme.muted)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open on the blog")
+                }
+                .padding(.bottom, 14)
+
+                ForEach(day.sections) { section in
+                    Section {
+                        // IDs must be unique across the whole stack, not just the section,
+                        // or the lazy stack draws only one of two rows that share one.
+                        ForEach(section.items.indices.map { ("\(section.heading)-\($0)", section.items[$0]) }, id: \.0) { _, item in
+                            ItemRow(model: model, item: item, colour: section.shades.first ?? "#8B949E")
+                                .padding(.bottom, 14)
+                        }
+                    } header: {
+                        Text(section.heading.uppercased()).kerning(0.6)
+                            .font(Theme.body(12, .semibold))
+                            .foregroundStyle(Theme.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6)
+                            .background(Color.black)
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 20)
+    }
+}
+
+/// One item as a paragraph: a dot in its section colour, the headline, its gist
+/// and who posted it, then any other links. The whole item opens the X post.
+struct ItemRow: View {
+    @ObservedObject var model: NotchModel
+    let item: Feed.Item
+    let colour: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Circle()
+                .fill(Theme.dark(colour))
+                .frame(width: 6, height: 6)
+                .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
+            Text(paragraph)
+                .tint(Theme.muted)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { model.open(item.url) }
+    }
+
+    private var paragraph: AttributedString {
+        var text = styled(item.isPrompt ? "“\(item.title)”" : item.title, font: Theme.heading(14, .semibold), code: .system(size: 13, weight: .bold, design: .monospaced))
+        text.foregroundColor = Theme.headline
+        if let gist = item.gist {
+            var run = styled(" " + gist, font: Theme.body(14), code: .system(size: 13, design: .monospaced))
+            run.foregroundColor = Theme.gist
+            text += run
+        }
+        var source = AttributedString("  @\(item.handle)")
+        source.font = Theme.body(12)
+        source.foregroundColor = Theme.muted
+        text += source
+        for extra in item.extras {
+            var separator = AttributedString(" · ")
+            separator.font = Theme.body(12)
+            separator.foregroundColor = Theme.muted
+            var link = AttributedString("\(extra.label) ↗")
+            link.font = Theme.body(12)
+            link.link = extra.url
+            text += separator + link
+        }
+        return text
+    }
+}
+
+/// Text with `backticks` shown as code, the one formatting Daily allows.
+func styled(_ text: String, font: Font, code: Font) -> AttributedString {
+    var out = AttributedString()
+    for (index, part) in text.split(separator: "`", omittingEmptySubsequences: false).enumerated() {
+        var run = AttributedString(String(part))
+        run.font = index % 2 == 1 ? code : font
+        out += run
+    }
+    return out
+}
+
+/// Cards: one poster at a time in its section's colour.
+struct DailyCards: View {
+    @ObservedObject var model: NotchModel
+    let day: Feed.Day
+
+    var body: some View {
+        let cards = day.cards
+        if cards.indices.contains(model.cardIndex) {
+            Poster(model: model, card: cards[model.cardIndex])
+                .id(model.cardIndex)
+                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 24)), removal: .opacity))
+                .animation(.easeOut(duration: 0.22), value: model.cardIndex)
+        }
+    }
+}
+
+struct Poster: View {
+    @ObservedObject var model: NotchModel
+    let card: Card
+
+    var body: some View {
+        let ink = Color(hex: card.section.ink)
+        ZStack(alignment: .bottomTrailing) {
+            Text(card.number)
+                .font(Theme.heading(96, .heavy))
+                .kerning(-5)
+                .foregroundStyle(ink.opacity(0.12))
+                .padding(.trailing, 16)
+                .offset(y: 12)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(card.section.heading.uppercased())
+                    Spacer()
+                    Text(card.position)
+                }
+                .font(Theme.heading(10, .semibold))
+                .kerning(0.8)
+
+                Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(styled(card.item.isPrompt ? "“\(card.item.title)”" : card.item.title,
+                                font: card.item.isPrompt ? Theme.heading(26, .heavy).italic() : Theme.heading(26, .heavy),
+                                code: .system(size: 24, weight: .bold, design: .monospaced)))
+                        .kerning(-0.9)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let gist = card.item.gist {
+                        Text(gist).font(Theme.heading(12, .semibold)).lineSpacing(2)
+                    }
+                    HStack(spacing: 4) {
+                        Text("@\(card.item.handle)")
+                        ForEach(Array(card.item.extras.enumerated()), id: \.offset) { _, extra in
+                            Text("·")
+                            Button { model.open(extra.url) } label: { Text("\(extra.label) ↗").underline() }
+                                .buttonStyle(.plain)
+                        }
+                        Spacer()
+                        if card.item.isPrompt {
+                            Button { model.copyPrompt(card.item.title) } label: {
+                                Image(systemName: "doc.on.doc").font(.system(size: 11))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Copy prompt")
+                            .accessibilityLabel("Copy prompt")
+                        }
+                    }
+                    .font(Theme.heading(10, .regular))
+                    .padding(.top, 4)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 18)
+        }
+        .foregroundStyle(ink)
+        .frame(width: 420, height: 490)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.dark(card.shade)))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { model.open(card.item.url) }
+    }
+}

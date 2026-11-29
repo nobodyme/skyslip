@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+# Nothing here needs to write to the repo.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A newer push to the same PR makes the older run pointless.
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build, test, bundle
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Don't leave the token in .git/config while package code runs.
+          persist-credentials: false
+
+      # The runner's default Xcode is used. Package.swift asks for Swift 5.10 or
+      # newer, which every Xcode on macos-15 has. To pin one, add
+      # `sudo xcode-select -s /Applications/Xcode_<version>.app` here.
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      # No .build cache: the package has no dependencies to download, and a fresh
+      # checkout gives every source file a new modification time, so SwiftPM
+      # would recompile everything anyway.
+      - name: Build
+        run: swift build
+
+      - name: Test
+        run: swift test
+
+      - name: Check the version script
+        run: |
+          test "$(printf '' | scripts/next-version.sh next patch)" = 0.1.0
+          test "$(printf 'v0.1.9\nv0.1.10\n' | scripts/next-version.sh next patch)" = 0.1.11
+          test "$(printf 'v0.9.4\n' | scripts/next-version.sh next minor)" = 0.10.0
+          test "$(printf 'v0.9.4\n' | scripts/next-version.sh next major)" = 1.0.0
+          test "$(echo 'Add a pane [minor] (#3)' | scripts/next-version.sh bump)" = minor
+
+      - name: Bundle the app
+        # The same universal, ad-hoc signed build a release makes.
+        run: VERSION=0.0.0 BUILD_NUMBER="$GITHUB_RUN_NUMBER" scripts/bundle.sh
+
+      - name: Check the bundle
+        run: |
+          APP=build/Skyslip.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = 0.0.0
+          lipo -archs "$APP/Contents/MacOS/Skyslip"
+          lipo "$APP/Contents/MacOS/Skyslip" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict --verbose=2 "$APP"

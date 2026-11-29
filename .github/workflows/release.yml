@@ -1,0 +1,239 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    # Skip pushes that only touch files the app is not built from. A push that
+    # also changes anything else still releases.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE*'
+      - '.gitignore'
+  # Run by hand to release main as it is now (e.g. after a docs-only merge).
+  workflow_dispatch:
+
+# Read-only by default; only the publish job gets write access.
+permissions:
+  contents: read
+
+concurrency:
+  # One release at a time, so two merges can't both compute the same version.
+  group: release
+  # Never stop a release halfway. A second merge waits for the first to finish.
+  # If a third arrives while the second is still waiting, GitHub drops the
+  # waiting one; the third then releases all of those commits together, and
+  # next-version.sh reads every commit since the last tag, so no [minor] or
+  # [major] marker is lost.
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Test, build, sign
+    # Manual runs from other branches do nothing.
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      released: ${{ steps.version.outputs.released }}
+    env:
+      # Secrets can't be read in a step's `if:`, so turn "are they set?" into
+      # plain true/false here. The secret values themselves are only handed to
+      # the steps that need them.
+      SIGNING_ALL_SET: ${{ secrets.DEVELOPER_ID_P12_BASE64 != '' && secrets.DEVELOPER_ID_P12_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' }}
+      SIGNING_ANY_SET: ${{ secrets.DEVELOPER_ID_P12_BASE64 != '' || secrets.DEVELOPER_ID_P12_PASSWORD != '' || secrets.APPLE_ID != '' || secrets.APPLE_TEAM_ID != '' || secrets.APPLE_APP_PASSWORD != '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # All history and tags: the next version comes from the latest tag
+          # and the commit messages since it.
+          fetch-depth: 0
+          # Don't leave the token in .git/config while package code runs.
+          persist-credentials: false
+
+      - name: Next version
+        id: version
+        run: |
+          # Re-running a release that already published must not make another.
+          existing="$(git tag --points-at HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+          if [ -n "$existing" ]; then
+            echo "::notice::This commit is already released as $existing. Nothing to do."
+            echo "released=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version="$(scripts/next-version.sh)"
+          echo "::notice::Releasing v$version"
+          echo "released=false" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Toolchain
+        if: steps.version.outputs.released == 'false'
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Test
+        if: steps.version.outputs.released == 'false'
+        run: swift test
+
+      - name: Warn about half-configured signing
+        if: steps.version.outputs.released == 'false' && env.SIGNING_ANY_SET == 'true' && env.SIGNING_ALL_SET != 'true'
+        run: echo "::warning::Some but not all of the five signing secrets are set, so this release is ad-hoc signed. See docs/RELEASING.md."
+
+      - name: Import the Developer ID certificate
+        if: steps.version.outputs.released == 'false' && env.SIGNING_ALL_SET == 'true'
+        env:
+          P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          # A keychain of our own, with a throwaway password, deleted at the end.
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          CERT="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$P12_BASE64" | base64 --decode > "$CERT"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERT" -P "$P12_PASSWORD" -f pkcs12 -k "$KEYCHAIN" -T /usr/bin/codesign
+          rm -f "$CERT"
+          # Let codesign use the key without a password dialog nobody can click.
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          # Add it to the search list, keeping the keychains already there.
+          security list-keychains -d user | tr -d '"' | xargs security list-keychains -d user -s "$KEYCHAIN"
+
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F'"' '/Developer ID Application/ { print $2; exit }')"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::DEVELOPER_ID_P12_BASE64 has no 'Developer ID Application' certificate with its private key."
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Bundle the app
+        if: steps.version.outputs.released == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        # Signs with $SIGN_IDENTITY when the step above set it, ad-hoc otherwise.
+        run: scripts/bundle.sh
+
+      - name: Notarize and staple
+        if: steps.version.outputs.released == 'false' && env.SIGNING_ALL_SET == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          # Apple takes a zip, not a bare .app. This zip is only for the upload;
+          # the one that ships is made after stapling.
+          UPLOAD="$RUNNER_TEMP/notarize.zip"
+          ditto -c -k --keepParent build/Skyslip.app "$UPLOAD"
+
+          xcrun notarytool submit "$UPLOAD" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" \
+            --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/notary.json"
+
+          STATUS="$(plutil -extract status raw "$RUNNER_TEMP/notary.json")"
+          if [ "$STATUS" != "Accepted" ]; then
+            # Apple's log says which file it rejected and why.
+            ID="$(plutil -extract id raw "$RUNNER_TEMP/notary.json")"
+            xcrun notarytool log "$ID" \
+              --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" || true
+            echo "::error::Notarization ended as '$STATUS'."
+            exit 1
+          fi
+
+          # Attach the ticket so the app opens on a Mac that is offline.
+          xcrun stapler staple build/Skyslip.app
+          xcrun stapler validate build/Skyslip.app
+          spctl --assess --type execute --verbose=2 build/Skyslip.app
+
+      - name: Package
+        if: steps.version.outputs.released == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          APP=build/Skyslip.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$VERSION"
+          lipo "$APP/Contents/MacOS/Skyslip" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          mkdir -p dist
+          ZIP="Skyslip-$VERSION.zip"
+          # ditto, not zip: it keeps the bundle's symlinks, permissions and
+          # extended attributes, which the signature depends on.
+          ditto -c -k --keepParent "$APP" "dist/$ZIP"
+          # Run inside dist so the checksum file names the zip without a path
+          # and `shasum -c` works wherever the two files are downloaded.
+          (cd dist && shasum -a 256 "$ZIP" > "$ZIP.sha256" && cat "$ZIP.sha256")
+
+          # The top of the release notes; GitHub's generated notes follow it.
+          if [ "$SIGNING_ALL_SET" = "true" ]; then
+            cat > dist/notes.md <<'NOTES'
+          ## Install
+
+          Download the zip below, unzip it and move **Skyslip.app** to Applications. Needs macOS 14 or later, on Apple silicon or Intel.
+
+          This build is signed with a Developer ID and notarized by Apple, so it opens normally.
+          NOTES
+          else
+            cat > dist/notes.md <<'NOTES'
+          ## Install
+
+          Download the zip below, unzip it and move **Skyslip.app** to Applications. Needs macOS 14 or later, on Apple silicon or Intel.
+
+          > [!IMPORTANT]
+          > This build is **not signed with a Developer ID or notarized**, so macOS blocks it the first time. Try to open it once, then go to **System Settings › Privacy & Security**, scroll to Security and click **Open Anyway**. On macOS 14 you can instead right-click the app and choose **Open**.
+          NOTES
+          fi
+
+      - name: Upload the release files
+        if: steps.version.outputs.released == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Delete the signing keychain
+        if: always() && env.SIGNING_ALL_SET == 'true'
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+  publish:
+    name: Publish the GitHub Release
+    needs: build
+    if: needs.build.outputs.released == 'false'
+    # Nothing from the repo runs here: no checkout, no package code. This job
+    # only hands the finished files to GitHub, so the write token never meets
+    # code from a pull request.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # Creates the tag vX.Y.Z on the commit that was built, uploads the
+          # files, then publishes. --notes goes above GitHub's generated notes.
+          gh release create "v$VERSION" \
+            "dist/Skyslip-$VERSION.zip" \
+            "dist/Skyslip-$VERSION.zip.sha256" \
+            --target "$GITHUB_SHA" \
+            --title "Skyslip $VERSION" \
+            --notes-file dist/notes.md \
+            --generate-notes \
+            --latest

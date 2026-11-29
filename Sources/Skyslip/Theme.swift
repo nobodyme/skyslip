@@ -1,0 +1,67 @@
+import AppKit
+import SkyslipCore
+import SwiftUI
+
+/// The blog's dark theme, so the notch reads like the Daily page.
+enum Theme {
+    static let headline = Color(hex: "#F0F6FC")
+    static let gist = Color(hex: "#C9D1D9")
+    static let muted = Color(hex: "#8B949E")
+    static let border = Color(hex: "#30363D")
+    static let segmentBackground = Color(hex: "#0D1117")
+    static let segmentOn = Color(hex: "#21262D")
+    static let unreadDot = Color(hex: "#F06A24")
+
+    /// The blog's headings are `"Inter UI", sans-serif`, and it doesn't ship the
+    /// font, so a Mac without Inter UI shows the browser's sans-serif: Helvetica.
+    /// Same here, so headings match what people see on the blog.
+    private static let headingFamily: String = {
+        NSFontManager.shared.availableFontFamilies.contains("Inter UI") ? "Inter UI" : "Helvetica"
+    }()
+
+    static func heading(_ size: CGFloat, _ weight: Font.Weight) -> Font {
+        .custom(headingFamily, size: size).weight(weight)
+    }
+
+    static func body(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight)
+    }
+
+    /// A section colour as the blog shows it in dark mode (mixed 86% with black).
+    static func dark(_ hex: String) -> Color {
+        Color(RGB(hex: hex).mixedWithBlack(keeping: RGB.darkModeMix))
+    }
+}
+
+/// True while rendering `--snapshot` PNGs. ImageRenderer draws nothing inside a
+/// ScrollView, so List lays out flat then.
+private struct SnapshotKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var isSnapshot: Bool {
+        get { self[SnapshotKey.self] }
+        set { self[SnapshotKey.self] = newValue }
+    }
+}
+
+extension Color {
+    init(hex: String) { self.init(RGB(hex: hex)) }
+
+    init(_ rgb: RGB) { self.init(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b, opacity: 1) }
+}
+
+/// A rectangle with rounded bottom corners: the notch, grown.
+struct NotchShape: Shape {
+    var radius: CGFloat
+
+    var animatableData: CGFloat {
+        get { radius }
+        set { radius = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous).path(in: rect)
+    }
+}

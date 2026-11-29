@@ -1,0 +1,89 @@
+import Foundation
+import XCTest
+@testable import SkyslipCore
+
+/// Serves canned responses and records the requests made.
+final class StubProtocol: URLProtocol {
+    nonisolated(unsafe) static var responses: [(status: Int, headers: [String: String], body: Data)] = []
+    nonisolated(unsafe) static var requests: [URLRequest] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.requests.append(request)
+        let next = Self.responses.removeFirst()
+        let response = HTTPURLResponse(url: request.url!, statusCode: next.status, httpVersion: "HTTP/1.1", headerFields: next.headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: next.body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+final class FeedClientTests: XCTestCase {
+    private var cache: URL!
+    private var preferences: Preferences!
+    private var client: FeedClient!
+    private let url = URL(string: "https://nobodyme.github.io/blog/daily/latest.json")!
+
+    override func setUpWithError() throws {
+        cache = FileManager.default.temporaryDirectory.appendingPathComponent("skyslip-\(UUID().uuidString)")
+        let suite = "skyslip-client-\(UUID().uuidString)"
+        preferences = Preferences(defaults: UserDefaults(suiteName: suite)!)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubProtocol.self]
+        client = FeedClient(url: url, preferences: preferences, cacheDirectory: cache, session: URLSession(configuration: config))
+        StubProtocol.requests = []
+        StubProtocol.responses = []
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: cache)
+    }
+
+    private func fixture() throws -> Data {
+        try Data(contentsOf: XCTUnwrap(Bundle.module.url(forResource: "latest", withExtension: "json", subdirectory: "Fixtures")))
+    }
+
+    func testFirstFetchSavesTheFeedAndItsETag() async throws {
+        StubProtocol.responses = [(200, ["ETag": "\"abc\""], try fixture())]
+        let result = try await client.fetch()
+        XCTAssertTrue(result.changed)
+        XCTAssertEqual(result.feed.latest.date, "2026-11-29")
+        XCTAssertEqual(preferences.etag, "\"abc\"")
+        XCTAssertNil(StubProtocol.requests[0].value(forHTTPHeaderField: "If-None-Match"))
+        XCTAssertEqual(client.cached()?.latest.date, "2026-11-29", "kept for offline use")
+    }
+
+    func testAnUnchangedFeedIsA304AndUsesTheCachedCopy() async throws {
+        StubProtocol.responses = [(200, ["ETag": "\"abc\""], try fixture()), (304, [:], Data())]
+        _ = try await client.fetch()
+        let second = try await client.fetch()
+        XCTAssertFalse(second.changed)
+        XCTAssertEqual(second.feed.latest.date, "2026-11-29")
+        XCTAssertEqual(StubProtocol.requests[1].value(forHTTPHeaderField: "If-None-Match"), "\"abc\"")
+    }
+
+    func testAServerErrorThrowsAndKeepsTheLastGoodCopy() async throws {
+        StubProtocol.responses = [(200, ["ETag": "\"abc\""], try fixture()), (503, [:], Data())]
+        _ = try await client.fetch()
+        do {
+            _ = try await client.fetch()
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? FeedClient.FetchError, .http(503))
+        }
+        XCTAssertEqual(client.cached()?.latest.date, "2026-11-29")
+    }
+
+    func testReadsAFileURLDirectly() async throws {
+        let file = cache.appendingPathComponent("feed.json")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try fixture().write(to: file)
+        let local = FeedClient(url: file, preferences: preferences, cacheDirectory: cache)
+        let result = try await local.fetch()
+        XCTAssertEqual(result.feed.latest.count, 15)
+    }
+}

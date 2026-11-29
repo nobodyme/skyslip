@@ -1,0 +1,49 @@
+#!/bin/sh
+# Builds build/Skyslip.app from the Swift package.
+#
+#   scripts/bundle.sh                         ad-hoc signed, for this Mac
+#   SIGN_IDENTITY="Developer ID Application: …" scripts/bundle.sh
+#                                             signed for other Macs (then notarize it)
+#   VERSION=0.3.1 BUILD_NUMBER=42 scripts/bundle.sh
+#                                             stamps the version into the bundle's Info.plist;
+#                                             without them it keeps what Support/Info.plist says
+set -eu
+cd "$(dirname "$0")/.."
+
+# Check these before the slow build, not after it.
+case "${VERSION:-0.0.0}" in
+    *[!0-9.]* | .* | *. | *..*) echo "bundle.sh: VERSION must look like 1.2.3, got '$VERSION'" >&2; exit 2 ;;
+esac
+case "${BUILD_NUMBER:-1}" in
+    *[!0-9]*) echo "bundle.sh: BUILD_NUMBER must be a whole number, got '$BUILD_NUMBER'" >&2; exit 2 ;;
+esac
+
+swift build -c release --arch arm64 --arch x86_64
+BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+
+APP=build/Skyslip.app
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN/Skyslip" "$APP/Contents/MacOS/Skyslip"
+cp Support/Info.plist "$APP/Contents/Info.plist"
+
+# Before signing: the signature covers Info.plist.
+PLIST="$APP/Contents/Info.plist"
+if [ -n "${VERSION:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST"
+fi
+if [ -n "${BUILD_NUMBER:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$PLIST"
+fi
+
+# "-" is an ad-hoc signature: fine on the Mac that built it. Other Macs need a
+# Developer ID signature and notarization, or Gatekeeper blocks it.
+# Notarization only accepts a signature with Apple's secure timestamp, which
+# needs the network, so only a Developer ID build asks for one.
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
+else
+    codesign --force --options runtime --timestamp=none --sign - "$APP"
+fi
+codesign --verify --strict "$APP"
+echo "$APP"

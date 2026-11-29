@@ -1,0 +1,100 @@
+import AppKit
+import Combine
+
+/// Test hooks for driving and capturing the real running app, without Screen
+/// Recording permission. Off unless launched with `SKYSLIP_DEBUG=1`:
+///
+///   SKYSLIP_DEBUG=1 SKYSLIP_CAPTURE_DIR=/tmp/shots open build/Skyslip.app
+///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture
+///
+/// Each change saves what the panel is really drawing (the live view, not a
+/// re-render) to SKYSLIP_CAPTURE_DIR.
+@MainActor
+final class DebugHooks {
+    static let notification = Notification.Name("com.nobodyme.skyslip.debug")
+
+    /// Appends a line to debug.log in SKYSLIP_CAPTURE_DIR.
+    static func log(_ line: String) {
+        guard let dir = ProcessInfo.processInfo.environment["SKYSLIP_CAPTURE_DIR"] else { return }
+        let file = URL(fileURLWithPath: dir).appendingPathComponent("debug.log")
+        let data = Data("\(Date().timeIntervalSince1970) \(line)\n".utf8)
+        if let handle = try? FileHandle(forWritingTo: file) {
+            handle.seekToEndOfFile(); handle.write(data); try? handle.close()
+        } else {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file)
+        }
+    }
+
+    private let model: NotchModel
+    private let panel: NSPanel
+    private let captureDir: URL?
+    private var counter = 0
+    private var cancellables: Set<AnyCancellable> = []
+    private var observer: NSObjectProtocol?
+
+    static func installIfEnabled(model: NotchModel, panel: NSPanel) -> DebugHooks? {
+        guard ProcessInfo.processInfo.environment["SKYSLIP_DEBUG"] == "1" else { return nil }
+        return DebugHooks(model: model, panel: panel)
+    }
+
+    private init(model: NotchModel, panel: NSPanel) {
+        self.model = model
+        self.panel = panel
+        captureDir = ProcessInfo.processInfo.environment["SKYSLIP_CAPTURE_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        if let captureDir { try? FileManager.default.createDirectory(at: captureDir, withIntermediateDirectories: true) }
+
+        observer = DistributedNotificationCenter.default().addObserver(forName: Self.notification, object: nil, queue: .main) { [weak self] note in
+            let command = note.object as? String ?? ""
+            MainActor.assumeIsolated { self?.run(command) }
+        }
+
+        Publishers.CombineLatest4(model.$mode, model.$viewMode, model.$dayIndex, model.$cardIndex)
+            .dropFirst()
+            .debounce(for: .milliseconds(700), scheduler: RunLoop.main)
+            .sink { [weak self] mode, view, day, card in self?.capture("\(mode)-\(view)-day\(day)-card\(card)") }
+            .store(in: &cancellables)
+    }
+
+    private func run(_ command: String) {
+        Self.log("\(command)")
+        switch command {
+        case "expand": model.expand()
+        case "collapse": model.collapse()
+        case "list": model.viewMode = .list
+        case "cards": model.viewMode = .cards
+        case "next": model.nextCard()
+        case "prev": model.previousCard()
+        case "hover": model.hoverNotch()
+        case "older": model.showOlderDay()
+        case "newer": model.showNewerDay()
+        case "today": model.showToday()
+        case "hide": model.hideForToday()
+        case "capture": capture("manual")
+        default: Self.log("unknown command \(command)")
+        }
+    }
+
+    /// `CGWindowListCreateImage` is marked unavailable in the macOS 15 SDK in
+    /// favour of ScreenCaptureKit, but still works, and an app may capture its
+    /// own windows without Screen Recording permission. Debug-only, so it's
+    /// looked up at runtime rather than pulling in ScreenCaptureKit.
+    private typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    private static let createImage: CreateImage? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+        return unsafeBitCast(symbol, to: CreateImage.self)
+    }()
+
+    private func capture(_ name: String) {
+        guard let captureDir, let createImage = Self.createImage else { return }
+        // .null bounds = the window's own bounds; 1<<3 = optionIncludingWindow;
+        // 1|8 = boundsIgnoreFraming | bestResolution.
+        guard let image = createImage(.null, 1 << 3, UInt32(panel.windowNumber), 1 | 8)?.takeRetainedValue() else { return }
+        let rep = NSBitmapImageRep(cgImage: image)
+        counter += 1
+        let file = captureDir.appendingPathComponent(String(format: "%02d-%@.png", counter, name))
+        try? rep.representation(using: .png, properties: [:])?.write(to: file)
+        let frame = panel.frame
+        Self.log("captured \(file.lastPathComponent) panel=\(Int(frame.origin.x)),\(Int(frame.origin.y)) \(Int(frame.width))x\(Int(frame.height)) key=\(panel.isKeyWindow) ignoresMouse=\(panel.ignoresMouseEvents)")
+    }
+}
