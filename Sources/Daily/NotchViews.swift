@@ -94,7 +94,10 @@ struct PillView: View {
         .frame(height: model.geometry.notchHeight)
         .contentShape(Rectangle())
         .onTapGesture { model.expand() }
-        .onHover { inside in if !inside { model.leavePill() } }
+        // Leaving the pill is decided from where the pointer really is, in
+        // NotchController.mouseMoved, not with onHover: rebuilding the views
+        // (renderToken) reports a hover end with the pointer still on the pill,
+        // which hid it under a resting pointer and made it flicker.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Daily AI news, \(day.count) stories for \(DayFormat.weekday(day.date))")
         .accessibilityAddTraits(.isButton)
@@ -149,7 +152,6 @@ struct PeekView: View {
         .padding(.horizontal, 22)
         .padding(.top, model.geometry.notchHeight + 10)
         .padding(.bottom, 16)
-        .onHover { model.peekHovered = $0 }
     }
 }
 

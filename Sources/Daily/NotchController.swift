@@ -50,6 +50,10 @@ final class NotchController {
         hosting.sizingOptions = []
         panel.contentView = hosting
         model.canPop = { [weak panel] in panel?.isOnActiveSpace ?? false }
+        model.isPointerOverPanel = { [weak panel] in
+            // A few points of slack: the pointer can rest on the screen's very top edge.
+            panel?.frame.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation) ?? false
+        }
 
         reposition()
         panel.orderFrontRegardless()
@@ -121,11 +125,16 @@ final class NotchController {
     }
 
     private func installMonitors() {
-        // Hovering the notch shows the pill. A global monitor, because while
-        // hidden the panel lets mouse events through. Mouse monitors need no
-        // Accessibility permission.
+        // Hovering the notch shows the pill, and moving off it hides it again.
+        // A global monitor for moves that go to other apps (while hidden the
+        // panel lets mouse events through), and a local one for moves over the
+        // panel itself. Mouse monitors need no Accessibility permission.
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
             MainActor.assumeIsolated { self?.mouseMoved() }
+        }) { monitors.append(monitor) }
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.mouseMoved() }
+            return event
         }) { monitors.append(monitor) }
 
         // A click anywhere else puts the pulled-down day away. Not the peek: for
@@ -143,12 +152,24 @@ final class NotchController {
         }) { monitors.append(monitor) }
     }
 
+    /// Shows the pill when the pointer reaches the notch and hides it once the
+    /// pointer is clearly off the pill. Both follow where the pointer really is,
+    /// so a pointer resting on the notch keeps the pill steady. The pill is wider
+    /// than the notch and has a margin, so a pointer near an edge doesn't flicker it.
     private func mouseMoved() {
-        guard model.mode == .hidden, let screen else { return }
-        let geometry = model.geometry
-        let width = geometry.hasNotch ? geometry.notchWidth : NotchLayout.size(for: .pill, geometry: geometry).width
-        let zone = NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - geometry.notchHeight, width: width, height: geometry.notchHeight)
-        if zone.insetBy(dx: -4, dy: -2).contains(NSEvent.mouseLocation) { model.hoverNotch() }
+        guard let screen else { return }
+        let point = NSEvent.mouseLocation
+        switch model.mode {
+        case .hidden:
+            let geometry = model.geometry
+            let width = geometry.hasNotch ? geometry.notchWidth : NotchLayout.size(for: .pill, geometry: geometry).width
+            let zone = NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - geometry.notchHeight, width: width, height: geometry.notchHeight)
+            if zone.insetBy(dx: -4, dy: -2).contains(point) { model.hoverNotch() }
+        case .pill:
+            if !frame(for: .pill).insetBy(dx: -8, dy: -8).contains(point) { model.leavePill() }
+        case .peek, .expanded:
+            break
+        }
     }
 
     /// Esc closes; ↑/↓, W/S and the scroll wheel move between cards, like the blog's
