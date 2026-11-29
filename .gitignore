@@ -4,3 +4,8 @@ build/
 DerivedData/
 *.xcuserstate
 .DS_Store
+
+# Claude Code: local worktrees, saved artifacts and personal settings
+.claude/worktrees/
+.claude/artifacts/
+.claude/settings.local.json
