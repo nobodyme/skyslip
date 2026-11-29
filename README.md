@@ -4,7 +4,7 @@
 
 <h1 align="center">SkySlip</h1>
 
-<p align="center"><b>Look up. Catch up.</b><br>Keeping up with AI shouldn't be a full-time job. SkySlip drops the blog's <a href="https://nobodyme.github.io/blog/daily/">Daily AI news</a> from your Mac's notch once a day.</p>
+<p align="center"><b>Look up. Catch up.</b><br></br>Keeping up with AI shouldn't be a full-time job. SkySlip drops the blog's <a href="https://nobodyme.github.io/blog/daily/">Daily AI news</a> from your Mac's notch once a day.</p>
 
 <p align="center">
   <img src="docs/screenshots/peek.png" width="620" alt="The notch dropped down with the day's top story, and Hide for today and See all 9 buttons">
