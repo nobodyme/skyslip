@@ -1,5 +1,5 @@
 import AppKit
-import SkyslipCore
+import DailyCore
 import SwiftUI
 
 /// The blog's dark theme, so the notch reads like the Daily page.

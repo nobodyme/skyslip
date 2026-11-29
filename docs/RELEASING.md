@@ -10,7 +10,7 @@ Every merge to `main` publishes a new [GitHub Release](https://github.com/nobody
 2. Works out the next version (`scripts/next-version.sh`).
 3. Builds the universal app (`scripts/bundle.sh`) with that version stamped into its `Info.plist`. The build number (`CFBundleVersion`) is the workflow's run number.
 4. Signs and notarizes it, if the signing secrets are set (see below).
-5. Creates the tag `vX.Y.Z` and a release with two files: `Skyslip-X.Y.Z.zip` and `Skyslip-X.Y.Z.zip.sha256`.
+5. Creates the tag `vX.Y.Z` and a release with two files: `SkySlip-X.Y.Z.zip` and `SkySlip-X.Y.Z.zip.sha256`.
 
 A push that only changes Markdown files, `docs/`, `LICENSE*` or `.gitignore` does not release. To release `main` anyway, run the **Release** workflow by hand from the Actions tab.
 
@@ -64,8 +64,8 @@ With the secrets set, the workflow imports the certificate into a temporary keyc
 
 ## Installing from a release
 
-1. Download `Skyslip-X.Y.Z.zip` from the [latest release](https://github.com/nobodyme/skyslip/releases/latest).
-2. Unzip it and move `Skyslip.app` to Applications.
+1. Download `SkySlip-X.Y.Z.zip` from the [latest release](https://github.com/nobodyme/skyslip/releases/latest).
+2. Unzip it and move `SkySlip.app` to Applications.
 3. Open it. Needs macOS 14 or later, on Apple silicon or Intel.
 
 If the release notes say the build is not notarized, macOS refuses the first time. Open **System Settings › Privacy & Security**, scroll to Security and click **Open Anyway**. On macOS 14 you can instead right-click the app and choose **Open**.
@@ -73,7 +73,7 @@ If the release notes say the build is not notarized, macOS refuses the first tim
 To check the download against its checksum, put both files in one folder and run:
 
 ```sh
-shasum -a 256 -c Skyslip-X.Y.Z.zip.sha256
+shasum -a 256 -c SkySlip-X.Y.Z.zip.sha256
 ```
 
 ## Building a release locally

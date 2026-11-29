@@ -1,15 +1,15 @@
 import AppKit
-import SkyslipCore
+import DailyCore
 import SwiftUI
 
-/// `Skyslip --snapshot <dir> [--feed <file or url>]` renders each state of the
+/// `Daily --snapshot <dir> [--feed <file or url>]` renders each state of the
 /// notch over a stand-in menu bar to PNGs, for checking a change (and for PR
 /// screenshots) without screen-recording permission.
 @MainActor
 enum Snapshot {
     static func run(arguments: [String]) -> Int32 {
         guard let dir = arguments.first(where: { !$0.hasPrefix("--") }) else {
-            print("usage: Skyslip --snapshot <dir> [--feed <path or url>]")
+            print("usage: Daily --snapshot <dir> [--feed <path or url>]")
             return 2
         }
         let source: URL

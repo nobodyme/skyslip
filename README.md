@@ -1,22 +1,38 @@
-# Skyslip
+<p align="center">
+  <img src="docs/screenshots/icon.png" width="96" alt="SkySlip app icon: a dark screen with the notch at the top and four coloured squares under it">
+</p>
 
-The blog's [Daily AI news](https://nobodyme.github.io/blog/daily/) in your Mac's notch.
+<h1 align="center">SkySlip</h1>
 
-Once a day, when a new day of news lands, the notch drops down with the top story. After that a small pill stays by the notch until you open it. Pull it down to read the whole day as **List** or **Cards**, the same two views as the blog (your choice is remembered). You can page back through the last 7 days without leaving the notch.
+<p align="center"><b>Look up. Catch up.</b><br>Keeping up with AI shouldn't be a full-time job. SkySlip drops the blog's <a href="https://nobodyme.github.io/blog/daily/">Daily AI news</a> from your Mac's notch once a day.</p>
 
-## How it works
+<p align="center">
+  <img src="docs/screenshots/peek.png" width="620" alt="The notch dropped down with the day's top story, and Hide for today and See all 9 buttons">
+</p>
 
-```
-Daily job (Grok, ~9am) ─► commits content/daily/YYYY-MM.json to the blog
-                         ─► the blog's deploy publishes /blog/daily/latest.json (last 7 days, ~33 KB, ~11 KB gzipped)
-                                                         │
-Skyslip ◄── checks at launch, on wake/unlock, and every 30 min ─┘
-```
+<p align="center">
+  <img src="docs/screenshots/list.png" width="300" alt="The whole day as a list, grouped under Top story, Builders and Product launches">
+  <img src="docs/screenshots/cards.png" width="300" alt="The top story as a full-size blue card, with the List and Cards switch above it">
+</p>
 
-- **No API, no token, no server.** The feed is a static file on GitHub Pages, built from the blog's own Daily data (`src/pages/daily/latest.json.ts` in the blog repo). It holds the last 7 days, newest first, plus a link to the day before them. Each item has its headline, gist, @handle, links and its section's colours, so the app matches the site without its own copy of them.
-- **Cheap to poll.** Skyslip sends the last `ETag`, so an unchanged feed is an empty `304`. The last good copy is kept in `~/Library/Application Support/Skyslip/` for offline use.
-- **Quiet by design.** It pops once per day, never while you're in a full-screen app (it waits until you're back), and the pop goes away on its own after 12 seconds. Clicking elsewhere doesn't dismiss the pop, so it isn't gone before you've seen it. *Hide for today* marks the day read.
-- **Nothing private.** The notch panel is an ordinary borderless window placed over the notch, above the menu bar. Macs without a notch get the same pill at the top centre. Hovering needs no Accessibility permission, and no Screen Recording either.
+- **Drops down once a day.** When a new day of news lands, the notch drops down with the top story. It goes away on its own after 12 seconds, and never pops while you're in a full-screen app (it waits until you're back).
+- **Waits its turn.** After that a small pill stays by the notch, with the day's section colours and how many stories are new, until you open it.
+- **The whole day, two ways.** Click the pill to read the day as **List** or **Cards**, the same two views as the blog. Your choice is remembered.
+- **The last 7 days.** Page back through the week without leaving the notch.
+- **Gone in a click.** *Hide for today* marks the day read.
+- **Nothing to set up.** No account, no API key, no Dock icon and no permissions to grant.
+
+## Install
+
+1. Download `SkySlip-<version>.zip` from the [latest release](https://github.com/nobodyme/skyslip/releases/latest), under **Assets**. You need macOS 14 or later, on Apple silicon or Intel.
+2. Unzip it and drag `SkySlip.app` into **Applications**. Run it from there: *Open at login* is only switched on for a copy in Applications.
+3. Open it. Releases aren't notarized by Apple yet, so the first time macOS refuses to open it. Go to **System Settings › Privacy & Security**, scroll to **Security** and click **Open Anyway** next to SkySlip. On macOS 14 you can instead right-click the app and choose **Open**. macOS remembers this, so later launches open normally.
+
+SkySlip has no Dock icon or menu bar item: it lives in the notch. **Right-click** the pill or the open panel for *Check for news now*, *Open on the blog*, *Open at login* and *Quit SkySlip*.
+
+To update, quit SkySlip, then replace the app in Applications with the new one.
+
+## Using it
 
 | State | What you see | How you get there |
 | --- | --- | --- |
@@ -27,7 +43,28 @@ Skyslip ◄── checks at launch, on wake/unlock, and every 30 min ─┘
 
 When it's pulled down, the blog's day links sit either side of the List | Cards switch: **‹ Sat** for the day before, **Mon ›** for the day after, and **Today** once you're two or more days back. Past the oldest of the 7 days, "‹" opens the blog instead (it shows ↗). Reopening always starts at today.
 
-Keys: **↑/↓ or W/S** (or a scroll/swipe) move between cards, **←/→** move between days, **T** goes to today, **Esc** or a click outside closes it. Clicking an item opens its X post. **Right-click** anywhere on it for *Check for news now*, *Open on the blog*, *Open at login* and *Quit* (it has no Dock icon or menu bar item).
+| Do this | Press |
+| --- | --- |
+| Move between cards | ↑ / ↓, W / S, or scroll / swipe |
+| Move between days | ← / → |
+| Go to today | T |
+| Close | Esc, or click outside |
+| Open an item's X post | Click it |
+
+Clicking elsewhere doesn't dismiss the peek, so it isn't gone before you've seen it.
+
+## How it works
+
+```
+Daily job (Grok, ~9am) ─► commits content/daily/YYYY-MM.json to the blog
+                         ─► the blog's deploy publishes /blog/daily/latest.json (last 7 days, ~33 KB, ~11 KB gzipped)
+                                                         │
+SkySlip ◄── checks at launch, on wake/unlock, and every 30 min ─┘
+```
+
+- **No API, no token, no server.** The feed is a static file on GitHub Pages, built from the blog's own Daily data (`src/pages/daily/latest.json.ts` in the blog repo). It holds the last 7 days, newest first, plus a link to the day before them. Each item has its headline, gist, @handle, links and its section's colours, so the app matches the site without its own copy of them.
+- **Cheap to poll.** SkySlip sends the last `ETag`, so an unchanged feed is an empty `304`. The last good copy is kept in `~/Library/Application Support/SkySlip/` for offline use.
+- **Nothing private.** The notch panel is an ordinary borderless window placed over the notch, above the menu bar. Macs without a notch get the same pill at the top centre. Hovering needs no Accessibility permission, and no Screen Recording either.
 
 ## Build and run
 
@@ -35,31 +72,40 @@ Needs Xcode 16+ and macOS 14+.
 
 ```sh
 swift test                      # unit tests: feed decoding, paging through days, pop rules, ETag/304, colours
-scripts/bundle.sh               # build/Skyslip.app (universal, ad-hoc signed)
-open build/Skyslip.app
+scripts/bundle.sh               # build/SkySlip.app (universal, ad-hoc signed)
+open build/SkySlip.app
 ```
 
 Useful while developing:
 
 ```sh
 # Read a local feed (e.g. from the blog's `npm run build`) instead of the live one
-open build/Skyslip.app --env SKYSLIP_FEED_URL=file:///path/to/blog/dist/daily/latest.json
+open build/SkySlip.app --env DAILY_FEED_URL=file:///path/to/blog/dist/daily/latest.json
 
 # Forget what was read, so today pops again
-open build/Skyslip.app --args --reset
+open build/SkySlip.app --args --reset
 
-# Render every state to PNGs (for checks and PR screenshots)
-.build/debug/Skyslip --snapshot /tmp/shots --feed Tests/SkyslipCoreTests/Fixtures/latest.json
+# Render every state to PNGs (for checks, PR screenshots and the ones in this README)
+.build/debug/Daily --snapshot /tmp/shots --feed Tests/DailyCoreTests/Fixtures/latest.json
 
 # Drive and capture the real running app (debug builds of behaviour, no Screen Recording needed)
-open build/Skyslip.app --env SKYSLIP_DEBUG=1 --env SKYSLIP_CAPTURE_DIR=/tmp/live
+open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR=/tmp/live
 scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, capture
+
+# Redraw the app icon (Support/AppIcon.icns and docs/screenshots/icon.png) after changing scripts/make-icon.swift
+scripts/make-icon.sh
 ```
 
-To point an installed copy at another feed: `defaults write com.nobodyme.skyslip feedURL <url>`.
+To point an installed copy at another feed: `defaults write com.nobodyme.daily feedURL <url>`.
 
-*Open at login* is switched on at first launch when Skyslip runs from Applications. Builds run from `build/` leave your login items alone.
+*Open at login* is switched on at first launch when SkySlip runs from Applications. Builds run from `build/` leave your login items alone.
+
+### The product name
+
+"SkySlip" is only the packaging name. The code is called `Daily` (the `Daily` and `DailyCore` targets, the `Daily` binary, the bundle id `com.nobodyme.daily`, the `DAILY_*` variables), so none of it changes with the name.
+
+The name itself is set once, in `CFBundleName` and `CFBundleDisplayName` in [Support/Info.plist](Support/Info.plist). `scripts/bundle.sh`, the CI and release workflows and the app's Quit menu all read it from there, so the app, the zip and the release follow it. To rename, change those two values, then find and replace the name in the Markdown files.
 
 ## Releases
 
-Every merge to `main` publishes a new GitHub Release with a zipped, universal `Skyslip.app`. Patch bumps by default; put `[minor]` or `[major]` in the PR title for bigger bumps. Releases are ad-hoc signed until Developer ID secrets are added. Until then, people open it the first time with right-click → Open (or System Settings › Privacy & Security › Open Anyway). See [docs/RELEASING.md](docs/RELEASING.md).
+Every merge to `main` publishes a new GitHub Release with a zipped, universal `SkySlip.app`. Patch bumps by default; put `[minor]` or `[major]` in the PR title for bigger bumps. Releases are ad-hoc signed until Developer ID secrets are added. See [docs/RELEASING.md](docs/RELEASING.md).

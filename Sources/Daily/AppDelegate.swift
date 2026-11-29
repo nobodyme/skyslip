@@ -1,5 +1,5 @@
 import AppKit
-import SkyslipCore
+import DailyCore
 
 /// Wires the app together and decides when to check the feed: at launch, when
 /// the Mac wakes or is unlocked, and every 30 minutes. The feed changes once a
@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let preferences = Preferences()
         let cache = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Skyslip", isDirectory: true)
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Daily", isDirectory: true)
         let client = FeedClient(url: preferences.feedURL, preferences: preferences, cacheDirectory: cache)
 
         model = NotchModel(preferences: preferences, client: client)

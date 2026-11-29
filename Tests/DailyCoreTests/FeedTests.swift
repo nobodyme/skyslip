@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SkyslipCore
+@testable import DailyCore
 
 /// The fixture is a real `latest.json` built by the blog: 23 to 29 November 2026.
 final class FeedTests: XCTestCase {

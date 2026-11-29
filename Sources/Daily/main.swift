@@ -1,11 +1,11 @@
 import AppKit
-import SkyslipCore
+import DailyCore
 
-// Skyslip: the blog's Daily AI news in the notch.
+// The blog's Daily AI news in the notch. The app's name is in Support/Info.plist.
 //
-//   Skyslip                     run the app (no Dock icon; lives in the notch)
-//   Skyslip --reset             forget what was read, so today pops again
-//   Skyslip --snapshot <dir>    render every state to PNGs and exit (for checks and PRs)
+//   Daily                       run the app (no Dock icon; lives in the notch)
+//   Daily --reset               forget what was read, so today pops again
+//   Daily --snapshot <dir>      render every state to PNGs and exit (for checks and PRs)
 
 MainActor.assumeIsolated {
     let arguments = CommandLine.arguments

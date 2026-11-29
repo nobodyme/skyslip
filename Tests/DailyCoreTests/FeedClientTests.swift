@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import SkyslipCore
+@testable import DailyCore
 
 /// Serves canned responses and records the requests made.
 final class StubProtocol: URLProtocol {
@@ -29,8 +29,8 @@ final class FeedClientTests: XCTestCase {
     private let url = URL(string: "https://nobodyme.github.io/blog/daily/latest.json")!
 
     override func setUpWithError() throws {
-        cache = FileManager.default.temporaryDirectory.appendingPathComponent("skyslip-\(UUID().uuidString)")
-        let suite = "skyslip-client-\(UUID().uuidString)"
+        cache = FileManager.default.temporaryDirectory.appendingPathComponent("daily-\(UUID().uuidString)")
+        let suite = "daily-client-\(UUID().uuidString)"
         preferences = Preferences(defaults: UserDefaults(suiteName: suite)!)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubProtocol.self]

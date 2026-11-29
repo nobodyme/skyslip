@@ -21,7 +21,7 @@ enum LoginItem {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
-            NSLog("Skyslip: couldn't change Open at login: \(error.localizedDescription)")
+            NSLog("couldn't change Open at login: \(error.localizedDescription)")
         }
     }
 }
