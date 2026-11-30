@@ -1,7 +1,7 @@
 import Foundation
 
 /// The last week of the Daily AI news, as the blog publishes it at
-/// `https://nobodyme.github.io/blog/daily/latest.json` (built from
+/// `https://thecuriousengineer.dev/daily/latest.json` (built from
 /// `src/pages/daily/latest.json.ts` in the blog repo).
 public struct Feed: Codable, Equatable, Sendable {
     /// The newest format this app understands. The blog only bumps it for a

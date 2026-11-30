@@ -4,7 +4,7 @@
 
 <h1 align="center">SkySlip</h1>
 
-<p align="center"><b>Look up. Catch up.</b><br></br>Keeping up with AI shouldn't be a full-time job. SkySlip drops the blog's <a href="https://nobodyme.github.io/blog/daily/">Daily AI news</a> from your Mac's notch once a day.</p>
+<p align="center"><b>Your morning AI news, dropped from the top of the screen.</b><br></br>SkySlip brings <a href="https://thecuriousengineer.dev/daily/">The Curious Engineer's Daily</a> to your Mac's notch, once each morning. <a href="https://thecuriousengineer.dev/products/skyslip/">Product page</a></p>
 
 <p align="center">
   <img src="docs/screenshots/peek.png" width="620" alt="The notch dropped down with the day's top story, and Hide for today and See all 9 buttons">
@@ -15,12 +15,11 @@
   <img src="docs/screenshots/cards.png" width="300" alt="The top story as a full-size blue card, with the List and Cards switch above it">
 </p>
 
-- **Drops down once a day.** When a new day of news lands, the notch drops down with the top story. It goes away on its own after 12 seconds, and never pops while you're in a full-screen app (it waits until you're back).
+- **Never in your way.** It shows up once each morning with the top story, waits while you're in a full-screen app, and hides with one click (*Hide for today*). Left alone, it goes back up after 12 seconds.
 - **Waits its turn.** After that a small pill stays by the notch, with the day's section colours and how many stories are new, until you open it.
 - **The whole day, two ways.** Click the pill to read the day as **List** or **Cards**, the same two views as the blog. Your choice is remembered.
 - **The last 7 days.** Page back through the week without leaving the notch.
-- **Gone in a click.** *Hide for today* marks the day read.
-- **Nothing to set up.** No account, no API key, no Dock icon and no permissions to grant.
+- **Nothing to set up.** No account, no settings, no API key and no permissions to grant. It opens at login and works offline, from the last day it fetched.
 
 ## Install
 
@@ -57,13 +56,14 @@ Clicking elsewhere doesn't dismiss the peek, so it isn't gone before you've seen
 
 ```
 Daily job (Grok, ~9am) ─► commits content/daily/YYYY-MM.json to the blog
-                         ─► the blog's deploy publishes /blog/daily/latest.json (last 7 days, ~33 KB, ~11 KB gzipped)
+                         ─► the blog's deploy publishes /daily/latest.json (last 7 days, ~33 KB, ~11 KB gzipped)
                                                          │
 SkySlip ◄── checks at launch, on wake/unlock, and every 30 min ─┘
 ```
 
-- **No API, no token, no server.** The feed is a static file on GitHub Pages, built from the blog's own Daily data (`src/pages/daily/latest.json.ts` in the blog repo). It holds the last 7 days, newest first, plus a link to the day before them. Each item has its headline, gist, @handle, links and its section's colours, so the app matches the site without its own copy of them.
-- **Cheap to poll.** SkySlip sends the last `ETag`, so an unchanged feed is an empty `304`. The last good copy is kept in `~/Library/Application Support/SkySlip/` for offline use.
+- **No API, no token, no server.** The feed is a static file on the blog ([thecuriousengineer.dev/daily/latest.json](https://thecuriousengineer.dev/daily/latest.json)), built from the blog's own Daily data (`src/pages/daily/latest.json.ts` in the blog repo). It holds the last 7 days, newest first, plus a link to the day before them. Each item has its headline, gist, @handle, links and its section's colours, so the app matches the site without its own copy of them.
+- **Cheap to poll.** SkySlip sends the last `ETag`, so an unchanged feed is an empty `304`. The last good copy is kept in `~/Library/Application Support/com.nobodyme.daily/` for offline use.
+- **Credit stays with the source.** The picks are curated from posts on X. Every item names its author's @handle and opens the original post, the same credit the blog's Daily gives. SkySlip only shows what the feed holds.
 - **Nothing private.** The notch panel is an ordinary borderless window placed over the notch, above the menu bar. Macs without a notch get the same pill at the top centre. Hovering needs no Accessibility permission, and no Screen Recording either.
 
 ## Build and run

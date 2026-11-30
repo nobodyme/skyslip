@@ -26,7 +26,7 @@ final class FeedClientTests: XCTestCase {
     private var cache: URL!
     private var preferences: Preferences!
     private var client: FeedClient!
-    private let url = URL(string: "https://nobodyme.github.io/blog/daily/latest.json")!
+    private let url = URL(string: "https://thecuriousengineer.dev/daily/latest.json")!
 
     override func setUpWithError() throws {
         cache = FileManager.default.temporaryDirectory.appendingPathComponent("daily-\(UUID().uuidString)")
