@@ -1,8 +1,10 @@
 #!/bin/sh
 # Sends a test command to the app, launched with DAILY_DEBUG=1 (see DebugHooks.swift).
 #   scripts/debug.sh expand|collapse|list|cards|next|prev|older|newer|today|hover|hide|capture|refresh
-#   scripts/debug.sh key:up|key:down|key:w|key:s|key:left|key:right|key:t|key:esc
+#   scripts/debug.sh key:up|key:down|key:left|key:right|key:t|key:esc
 #   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
+#   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (a mouse drag; negative dy is up)
+#   scripts/debug.sh swipe:up|swipe:down|swipe:flick|wheel:up|wheel:down
 set -eu
 swift - "$1" <<'SWIFT'
 import Foundation

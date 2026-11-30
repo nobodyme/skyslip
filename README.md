@@ -41,7 +41,7 @@ When it's pulled down, the blog's day links sit either side of the List | Cards 
 
 | Do this | Press |
 | --- | --- |
-| Next card / previous card | ↑ or W / ↓ or S, like a phone feed (or scroll / swipe) |
+| Next card / previous card | ↑ / ↓, like a phone feed. Or swipe, scroll, or drag the card |
 | Move between days | ← / → |
 | Go to today | T |
 | Close | Esc, or click outside |

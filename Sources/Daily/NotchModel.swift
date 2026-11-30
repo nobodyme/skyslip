@@ -166,8 +166,9 @@ final class NotchModel: ObservableObject {
         set(.hidden)
     }
 
-    func nextCard() { moveCard(by: 1) }
-    func previousCard() { moveCard(by: -1) }
+    /// True if there was a card to move to.
+    @discardableResult func nextCard() -> Bool { moveCard(by: 1) }
+    @discardableResult func previousCard() -> Bool { moveCard(by: -1) }
 
     /// "‹ Sat": the day before, in the notch, or on the blog past the oldest one here.
     func showOlderDay() {
@@ -232,11 +233,12 @@ final class NotchModel: ObservableObject {
 
     // MARK: Private
 
-    private func moveCard(by step: Int) {
+    private func moveCard(by step: Int) -> Bool {
         let next = cardIndex + step
-        guard cards.indices.contains(next) else { return }
+        guard cards.indices.contains(next) else { return false }
         cardStep = step
         cardIndex = next
+        return true
     }
 
     private func markRead() {

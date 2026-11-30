@@ -40,8 +40,10 @@ open build/SkySlip.app --args --reset
 # Drive and capture the real running app (debug builds of behaviour, no Screen Recording needed)
 open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR=/tmp/live
 scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, capture, refresh
-scripts/debug.sh key:up   # real key presses (key:down, key:w, key:s, key:left, key:right, key:t, key:esc)
+scripts/debug.sh key:up   # real key presses (key:down, key:left, key:right, key:t, key:esc)
 scripts/debug.sh click:215,190   # a real click, in points from the panel's top-left
+scripts/debug.sh drag:340,300,-120   # a real mouse drag on the card (negative is up)
+scripts/debug.sh swipe:up   # one hard trackpad swipe with its momentum (also swipe:down, swipe:flick, wheel:up, wheel:down)
 
 # Redraw the app icon (Support/AppIcon.icns and docs/screenshots/icon.png) after changing scripts/make-icon.swift
 scripts/make-icon.sh

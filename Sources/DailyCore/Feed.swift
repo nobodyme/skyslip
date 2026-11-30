@@ -33,12 +33,13 @@ public struct Feed: Codable, Equatable, Sendable {
         /// The first story of the day (the "Top story" section when there is one).
         public var topStory: Card? { cards.first { !$0.item.isPrompt } }
 
-        /// Every item in page order, with where it sits in its section.
+        /// Every item in page order, with where it sits in the day and in its section.
         public var cards: [Card] {
+            let total = count
             var cards: [Card] = []
             for section in sections {
                 for (index, item) in section.items.enumerated() {
-                    cards.append(Card(id: cards.count, section: section, item: item, indexInSection: index))
+                    cards.append(Card(id: cards.count, section: section, item: item, indexInSection: index, dayCount: total))
                 }
             }
             return cards
@@ -115,15 +116,19 @@ public struct Feed: Codable, Equatable, Sendable {
 
 /// One item with its section, as Cards shows it.
 public struct Card: Identifiable, Equatable, Sendable {
+    /// Its place in the day, from 0.
     public let id: Int
     public let section: Feed.Section
     public let item: Feed.Item
     public let indexInSection: Int
+    /// How many items the day has.
+    public let dayCount: Int
 
-    /// "1 / 9"
-    public var position: String { "\(indexInSection + 1) / \(section.items.count)" }
-    /// "01": the big faint number on the poster.
-    public var number: String { String(format: "%02d", indexInSection + 1) }
+    /// "9 / 10": one count through the whole day, as on the blog, so the 9th
+    /// card says where it is in the day rather than in its section.
+    public var position: String { "\(id + 1) / \(dayCount)" }
+    /// "09": the big faint number on the poster.
+    public var number: String { String(format: "%02d", id + 1) }
     /// A long section cycles through its four shades, so each card changes colour
     /// but stays its section's colour (the blog's `nth-child(4n + …)` rule).
     public var shade: String {

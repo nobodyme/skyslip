@@ -6,11 +6,15 @@ import Combine
 ///
 ///   DAILY_DEBUG=1 DAILY_CAPTURE_DIR=/tmp/shots open build/*.app
 ///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture | refresh
-///   scripts/debug.sh key:up | key:down | key:w | key:s | key:left | key:right | key:t | key:esc
+///   scripts/debug.sh key:up | key:down | key:left | key:right | key:t | key:esc
 ///   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
+///   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (press, move dy points down (negative is up) over ms, release)
+///   scripts/debug.sh swipe:up | swipe:down | swipe:flick | wheel:up | wheel:down
 ///
-/// `key:` and `click:` post real events to the panel, so they go through the
-/// same monitors and views as a person's keys and clicks.
+/// `key:`, `click:` and `drag:` post real events to the panel, so they go through
+/// the same monitors and views as a person's keys and clicks. `swipe:` posts the
+/// scroll events of one hard trackpad swipe (fingers moving, then momentum),
+/// and `wheel:` five quick turns of a mouse wheel.
 ///
 /// Each change saves what the panel is really drawing (the live view, not a
 /// re-render) to DAILY_CAPTURE_DIR.
@@ -83,6 +87,9 @@ final class DebugHooks {
         case "refresh": Task { await model.refresh() }
         case let key where key.hasPrefix("key:"): press(String(key.dropFirst(4)))
         case let click where click.hasPrefix("click:"): self.click(String(click.dropFirst(6)))
+        case let drag where drag.hasPrefix("drag:"): self.drag(String(drag.dropFirst(5)))
+        case let swipe where swipe.hasPrefix("swipe:"): self.swipe(String(swipe.dropFirst(6)))
+        case let wheel where wheel.hasPrefix("wheel:"): self.wheel(String(wheel.dropFirst(6)))
         default: Self.log("unknown command \(command)")
         }
     }
@@ -115,6 +122,70 @@ final class DebugHooks {
         }
         post(.leftMouseDown)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { post(.leftMouseUp) }
+    }
+
+    /// A press at x,y, a move of dy points (down is positive) over ms
+    /// milliseconds, and a release: a mouse drag on the panel.
+    private func drag(_ spec: String) {
+        let parts = spec.split(separator: ",").compactMap { Double($0) }
+        guard parts.count >= 3 else { return Self.log("drag needs x,y,dy") }
+        let (x, y, dy) = (parts[0], parts[1], parts[2])
+        let duration = (parts.count > 3 ? parts[3] : 300) / 1000
+        let steps = 12
+        let post = { [panel] (type: NSEvent.EventType, offset: Double) in
+            let location = NSPoint(x: x, y: panel.frame.height - (y + offset))
+            if let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                NSApp.postEvent(event, atStart: false)
+            }
+        }
+        post(.leftMouseDown, 0)
+        for step in 1...steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration * Double(step) / Double(steps)) {
+                post(.leftMouseDragged, dy * Double(step) / Double(steps))
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.02) { post(.leftMouseUp, dy) }
+    }
+
+    /// One trackpad swipe, as macOS sends it: the fingers move for about half a
+    /// second, lift, and momentum carries on for a second and a half. "up"
+    /// scrolls the content up (the next card), "flick" is a short quick one.
+    private func swipe(_ kind: String) {
+        let sign: Double = kind == "down" ? 1 : -1
+        // (scroll phase, momentum phase, delta): CGScrollPhase began 1, changed 2,
+        // ended 4; CGMomentumScrollPhase begin 1, continue 2, end 3.
+        var events: [(scroll: Int64, momentum: Int64, delta: Double)] = []
+        let flick = kind == "flick"
+        events.append((1, 0, flick ? -6 : 4 * sign))
+        for _ in 0..<(flick ? 1 : 30) { events.append((2, 0, flick ? -8 : 12 * sign)) }
+        events.append((4, 0, 0))
+        let coast = flick ? 40 : 90
+        for step in 0..<coast {
+            let speed: Double = flick ? Double(24 - step / 2) : Double(40 - step / 3)
+            events.append((0, step == 0 ? 1 : 2, (flick ? -1 : sign) * speed))
+        }
+        events.append((0, 3, 0))
+        for (index, event) in events.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.016 * Double(index)) {
+                guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(event.delta), wheel2: 0, wheel3: 0) else { return }
+                cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: event.scroll)
+                cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: event.momentum)
+                if let ns = NSEvent(cgEvent: cg) { NSApp.postEvent(ns, atStart: false) }
+            }
+        }
+    }
+
+    /// Five quick turns of a mouse wheel, 50 ms apart.
+    private func wheel(_ direction: String) {
+        for index in 0..<5 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05 * Double(index)) {
+                guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: direction == "down" ? 1 : -1, wheel2: 0, wheel3: 0),
+                      let ns = NSEvent(cgEvent: cg) else { return }
+                NSApp.postEvent(ns, atStart: false)
+            }
+        }
     }
 
     /// `CGWindowListCreateImage` is marked unavailable in the macOS 15 SDK in

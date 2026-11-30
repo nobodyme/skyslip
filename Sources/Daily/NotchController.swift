@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import DailyCore
 import SwiftUI
 
 /// A borderless panel that sits over the notch, above the menu bar. Nothing
@@ -40,8 +41,7 @@ final class NotchController {
     private var screen: NSScreen?
     private var monitors: [Any] = []
     private var cancellables: Set<AnyCancellable> = []
-    private var scrollAccumulator: CGFloat = 0
-    private var lastCardMove = Date.distantPast
+    private var scrollPager = ScrollPager()
     private var debugHooks: DebugHooks?
 
     init(model: NotchModel) {
@@ -172,10 +172,10 @@ final class NotchController {
         }
     }
 
-    /// Esc closes. In Cards, the keys move like a phone feed, as on the blog:
-    /// ↑ / W bring the next card up from below and ↓ / S bring the previous one
-    /// back down. The scroll wheel pages them too. ←/→ move between days (the blog
-    /// has no keys for that, so they don't clash), and T jumps back to today.
+    /// Esc closes. In Cards, ↑ brings the next card up from below and ↓ the
+    /// previous one back down, like a phone feed. ←/→ move between days and T
+    /// jumps back to today. These are the blog's keys.
+    /// A swipe or the scroll wheel pages the cards too, one card per swipe.
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard model.mode == .expanded else { return event }
         if event.type == .keyDown {
@@ -183,24 +183,29 @@ final class NotchController {
             case 53: model.collapse(); return nil // Esc
             case 123: model.showOlderDay(); return nil // ←
             case 124: model.showNewerDay(); return nil // →
-            case 17: model.showToday(); return nil // T, as on the blog
-            case 126, 13: if model.viewMode == .cards { model.nextCard(); return nil } // ↑ W
-            case 125, 1: if model.viewMode == .cards { model.previousCard(); return nil } // ↓ S
+            case 17: model.showToday(); return nil // T
+            case 126: if model.viewMode == .cards { model.nextCard(); return nil } // ↑
+            case 125: if model.viewMode == .cards { model.previousCard(); return nil } // ↓
             default: break
             }
             return event
         }
         guard event.type == .scrollWheel, model.viewMode == .cards else { return event }
-        if event.phase == .began || event.phase == .mayBegin { scrollAccumulator = 0 }
-        scrollAccumulator += event.scrollingDeltaY
-        // One card per swipe: wait for a clear movement, then ignore the rest
-        // of that swipe's momentum.
-        if abs(scrollAccumulator) > 28, Date().timeIntervalSince(lastCardMove) > 0.45 {
-            if scrollAccumulator < 0 { model.nextCard() } else { model.previousCard() }
-            lastCardMove = Date()
-            scrollAccumulator = 0
+        switch scrollPager.handle(phase: Self.scrollPhase(of: event), deltaY: event.scrollingDeltaY, time: ProcessInfo.processInfo.systemUptime) {
+        case .next: model.nextCard()
+        case .previous: model.previousCard()
+        case nil: break
         }
         return nil
+    }
+
+    /// Where a scroll event sits in its swipe. A mouse wheel's events have no phase.
+    private static func scrollPhase(of event: NSEvent) -> ScrollPager.Phase {
+        if !event.momentumPhase.isEmpty { return .momentum }
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) { return .began }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) { return .ended }
+        if event.phase.isEmpty { return .wheel }
+        return .changed
     }
 }
 
