@@ -51,7 +51,7 @@ struct NotchMenu: View {
     @ObservedObject var model: NotchModel
 
     var body: some View {
-        Button("Check for news now") { Task { await model.refresh() } }
+        Button("Check for news now") { Task { await model.refresh(asked: true) } }
         if let day = model.day {
             Button("Open \(DayFormat.weekday(day.date)) on the blog") { model.open(day.url) }
         }

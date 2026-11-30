@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 992 320" width="992" height="320" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 992 340" width="992" height="340" role="img" aria-labelledby="title desc">
   <title id="title">How SkySlip gets the news</title>
   <desc id="desc">A daily job commits the day's news to the blog repo, the blog's deploy publishes latest.json, and SkySlip polls it with an ETag, then pops the new day in the notch.</desc>
   <style>
@@ -72,10 +72,11 @@
   <path class="arrow" d="M792 150 C 740 190, 700 250, 636 250" marker-end="url(#a)"/>
 
   <!-- 5. Notch -->
-  <rect class="card-accent" x="794" y="218" width="178" height="80" rx="12"/>
+  <rect class="card-accent" x="794" y="218" width="178" height="100" rx="12"/>
   <text class="title" x="812" y="246">The notch</text>
-  <text class="detail" x="812" y="268">Pops a new day once,</text>
-  <text class="detail" x="812" y="286">never over full screen</text>
+  <text class="detail" x="812" y="268">Pops once, 5am–6pm</text>
+  <text class="detail" x="812" y="286">your time, never over</text>
+  <text class="detail" x="812" y="304">a full-screen app</text>
 
   <!-- 6. Offline cache -->
   <rect class="card-soft" x="452" y="218" width="180" height="80" rx="12"/>

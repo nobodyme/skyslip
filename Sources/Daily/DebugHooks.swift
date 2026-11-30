@@ -1,11 +1,13 @@
 import AppKit
 import Combine
+import DailyCore
 
 /// Test hooks for driving and capturing the real running app, without Screen
 /// Recording permission. Off unless launched with `DAILY_DEBUG=1`:
 ///
 ///   DAILY_DEBUG=1 DAILY_CAPTURE_DIR=/tmp/shots open build/*.app
-///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture | refresh
+///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture | refresh | morning
+///   scripts/debug.sh clock:<ISO 8601>   (pretend it's this time, for the peek hours)
 ///   scripts/debug.sh key:up | key:down | key:left | key:right | key:t | key:esc
 ///   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 ///   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (press, move dy points down (negative is up) over ms, release)
@@ -85,6 +87,8 @@ final class DebugHooks {
         case "hide": model.hideForToday()
         case "capture": capture("manual")
         case "refresh": Task { await model.refresh() }
+        case "morning": model.morningArrived()
+        case let clock where clock.hasPrefix("clock:"): setClock(String(clock.dropFirst(6)))
         case let key where key.hasPrefix("key:"): press(String(key.dropFirst(4)))
         case let click where click.hasPrefix("click:"): self.click(String(click.dropFirst(6)))
         case let drag where drag.hasPrefix("drag:"): self.drag(String(drag.dropFirst(5)))
@@ -98,6 +102,15 @@ final class DebugHooks {
         "up": (126, "\u{F700}"), "down": (125, "\u{F701}"), "left": (123, "\u{F702}"), "right": (124, "\u{F703}"),
         "w": (13, "w"), "s": (1, "s"), "j": (38, "j"), "k": (40, "k"), "t": (17, "t"), "esc": (53, "\u{1B}"),
     ]
+
+    /// Pretends it's this time (ISO 8601, e.g. 2026-11-29T22:35:00-05:00) for
+    /// the peek hours, then re-checks whether to pop.
+    private func setClock(_ text: String) {
+        guard let date = ISO8601DateFormatter().date(from: text) else { return Self.log("bad clock \(text)") }
+        model.now = { date }
+        Self.log("clock \(date.formatted(.iso8601)), peek hour: \(PopPolicy.isPeekHour(date))")
+        model.popIfDue()
+    }
 
     private func press(_ name: String) {
         guard let (code, characters) = Self.keyCodes[name],

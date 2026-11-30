@@ -64,9 +64,13 @@ final class NotchModel: ObservableObject {
     /// so AppDelegate can set the next timed check.
     var didRefresh: () -> Void = {}
 
+    /// The time, for the peek hours. `scripts/debug.sh clock:<ISO 8601>` sets it.
+    var now: () -> Date = Date.init
+
     private let preferences: Preferences
     private let client: FeedClient?
     private var peekTimer: Task<Void, Never>?
+    private var morningTimer: Task<Void, Never>?
     private var copiedTimer: Task<Void, Never>?
 
     init(preferences: Preferences, client: FeedClient?) {
@@ -90,21 +94,25 @@ final class NotchModel: ObservableObject {
 
     // MARK: Feed
 
-    func refresh() async {
+    /// - Parameter asked: true for *Check for news now*. Someone who asked gets
+    ///   the peek whatever the hour.
+    func refresh(asked: Bool = false) async {
         guard let client else { return }
         do {
             let result = try await client.fetch()
             preferences.noteNewestDay(result.feed.latest.date, at: Date())
             DebugHooks.log("feed \(result.changed ? "changed" : "unchanged (304)"), newest day \(result.feed.latest.date)")
-            if result.changed || feed == nil { show(result.feed) } else { popIfDue() }
+            if result.changed || feed == nil { show(result.feed, asked: asked) } else { popIfDue(asked: asked) }
         } catch {
             NSLog("couldn't fetch the feed: \(error)")
             DebugHooks.log("feed check failed: \(error)")
+            // Offline on wake: a peek held for the morning still goes out.
+            popIfDue(asked: asked)
         }
         didRefresh()
     }
 
-    func show(_ new: Feed) {
+    func show(_ new: Feed, asked: Bool = false) {
         if new.latest.date != feed?.latest.date {
             // A new day arrived: start from it.
             cardIndex = 0
@@ -112,17 +120,26 @@ final class NotchModel: ObservableObject {
         }
         feed = new
         if !new.days.indices.contains(dayIndex) { dayIndex = 0; cardIndex = 0 }
-        popIfDue()
+        popIfDue(asked: asked)
     }
 
     /// Pops for a new day (once), or shows the pill while the day is unread.
-    func popIfDue() {
+    /// A day that lands outside the peek hours shows the pill and peeks in the
+    /// person's morning (see `PopPolicy.peekHours`).
+    func popIfDue(asked: Bool = false) {
         guard let feed, mode != .expanded else { return }
         if PopPolicy.shouldPeek(feedDate: feed.latest.date, lastSeen: preferences.lastSeenDate, lastPeeked: preferences.lastPeekedDate) {
             guard canPop() else {
                 if mode == .hidden { set(.pill) }
                 return
             }
+            guard asked || PopPolicy.isPeekHour(now()) else {
+                if mode == .hidden { set(.pill) }
+                holdForMorning()
+                return
+            }
+            morningTimer?.cancel()
+            morningTimer = nil
             preferences.lastPeekedDate = feed.latest.date
             set(.peek)
             collapsePeekLater()
@@ -250,6 +267,46 @@ final class NotchModel: ObservableObject {
         DebugHooks.log("set \(new) from \(caller)")
         if new != .peek { peekTimer?.cancel() }
         mode = new
+    }
+
+    /// Peeks at the next 5am, or on the first wake or unlock after it, which
+    /// check the feed and call `popIfDue` anyway.
+    private func holdForMorning() {
+        guard morningTimer == nil else { return }
+        let at = PopPolicy.nextPeekTime(after: now())
+        DebugHooks.log("peek held for the morning, until \(at.formatted(.iso8601))")
+        wakeForMorning(in: at.timeIntervalSince(now()))
+    }
+
+    private func wakeForMorning(in seconds: TimeInterval) {
+        morningTimer = Task { [weak self] in
+            // The continuous clock counts time asleep, so a Mac asleep at 5am
+            // goes off as it wakes.
+            try? await Task.sleep(for: .seconds(max(seconds, 0)), clock: .continuous)
+            guard let self, !Task.isCancelled else { return }
+            self.morningArrived()
+        }
+    }
+
+    /// The morning timer went off. Nobody at the Mac (no input for 5 minutes,
+    /// which includes a sleeping display) would miss the 12-second peek, so wait
+    /// for them: a wake or unlock calls `popIfDue`, and this looks again in 10
+    /// minutes in case neither comes.
+    func morningArrived() {
+        morningTimer = nil
+        let idle = Self.idleSeconds()
+        DebugHooks.log("morning: idle for \(Int(idle)) s")
+        if idle > 5 * 60 {
+            wakeForMorning(in: 10 * 60)
+        } else {
+            popIfDue()
+        }
+    }
+
+    /// Seconds since the last key press, click or pointer move. Needs no permission.
+    private static func idleSeconds() -> TimeInterval {
+        guard let anyInput = CGEventType(rawValue: ~0) else { return 0 }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
     }
 
     private func collapsePeekLater() {
