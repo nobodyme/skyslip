@@ -4,7 +4,7 @@
 
 <h1 align="center">SkySlip</h1>
 
-<p align="center"><b>Your morning AI news, dropped from the top of the screen.</b><br></br>SkySlip brings <a href="https://thecuriousengineer.dev/daily/">The Curious Engineer's Daily</a> to your Mac's notch, once each morning.
+<p align="center"><b>Your morning AI news, dropped from the top of the screen.</b><br></br>SkySlip brings <a href="https://thecuriousengineer.dev/daily/">The Curious Engineer's Daily</a> to your Mac's notch, once each morning.</p>
 
 <p align="center">
   <img src="docs/screenshots/peek.png" width="620" alt="The notch dropped down with the day's top story, and Hide for today and See all 9 buttons">
@@ -16,9 +16,6 @@
 </p>
 
 - **Never in your way.** It shows up once each morning with the top story, waits while you're in a full-screen app, and hides with one click (*Hide for today*). Left alone, it goes back up after 12 seconds.
-- **Waits its turn.** After that a small pill stays by the notch, with the day's section colours and how many stories are new, until you open it.
-- **The whole day, two ways.** Click the pill to read the day as **List** or **Cards**, the same two views as the blog. Your choice is remembered.
-- **The last 7 days.** Page back through the week without leaving the notch.
 - **Nothing to set up.** No account, no settings, no API key and no permissions to grant. It opens at login and works offline, from the last day it fetched.
 
 ## Install
@@ -53,62 +50,6 @@ When it's pulled down, the blog's day links sit either side of the List | Cards 
 
 Clicking elsewhere doesn't dismiss the peek, so it isn't gone before you've seen it.
 
-## How it works
+## Developing
 
-```
-Daily job (Grok, ~9am) ─► commits content/daily/YYYY-MM.json to the blog
-                         ─► the blog's deploy publishes /daily/latest.json (last 7 days, ~33 KB, ~11 KB gzipped)
-                                                         │
-SkySlip ◄── checks at launch, on wake/unlock, and every 30 min ─┘
-```
-
-- **No API, no token, no server.** The feed is a static file on the blog ([thecuriousengineer.dev/daily/latest.json](https://thecuriousengineer.dev/daily/latest.json)), built from the blog's own Daily data (`src/pages/daily/latest.json.ts` in the blog repo). It holds the last 7 days, newest first, plus a link to the day before them. Each item has its headline, gist, @handle, links and its section's colours, so the app matches the site without its own copy of them.
-- **Cheap to poll.** SkySlip sends the last `ETag`, so an unchanged feed is an empty `304`. The last good copy is kept in `~/Library/Application Support/com.nobodyme.daily/` for offline use.
-- **Credit stays with the source.** The picks are curated from posts on X. Every item names its author's @handle and opens the original post, the same credit the blog's Daily gives. SkySlip only shows what the feed holds.
-- **Nothing private.** The notch panel is an ordinary borderless window placed over the notch, above the menu bar. Macs without a notch get the same pill at the top centre. Hovering needs no Accessibility permission, and no Screen Recording either.
-
-## Build and run
-
-Needs Xcode 16+ and macOS 14+.
-
-```sh
-swift test                      # unit tests: feed decoding, paging through days, pop rules, ETag/304, colours
-scripts/bundle.sh               # build/SkySlip.app (universal, ad-hoc signed)
-open build/SkySlip.app
-```
-
-Useful while developing:
-
-```sh
-# Read a local feed (e.g. from the blog's `npm run build`) instead of the live one
-open build/SkySlip.app --env DAILY_FEED_URL=file:///path/to/blog/dist/daily/latest.json
-
-# Forget what was read, so today pops again
-open build/SkySlip.app --args --reset
-
-# Render every state to PNGs (for checks, PR screenshots and the ones in this README)
-.build/debug/Daily --snapshot /tmp/shots --feed Tests/DailyCoreTests/Fixtures/latest.json
-
-# Drive and capture the real running app (debug builds of behaviour, no Screen Recording needed)
-open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR=/tmp/live
-scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, capture
-scripts/debug.sh key:up   # real key presses (key:down, key:w, key:s, key:left, key:right, key:t, key:esc)
-scripts/debug.sh click:215,190   # a real click, in points from the panel's top-left
-
-# Redraw the app icon (Support/AppIcon.icns and docs/screenshots/icon.png) after changing scripts/make-icon.swift
-scripts/make-icon.sh
-```
-
-To point an installed copy at another feed: `defaults write com.nobodyme.daily feedURL <url>`.
-
-*Open at login* is switched on at first launch when SkySlip runs from Applications. Builds run from `build/` leave your login items alone.
-
-### The product name
-
-"SkySlip" is only the packaging name. The code is called `Daily` (the `Daily` and `DailyCore` targets, the `Daily` binary, the bundle id `com.nobodyme.daily`, the `DAILY_*` variables), so none of it changes with the name.
-
-The name itself is set once, in `CFBundleName` and `CFBundleDisplayName` in [Support/Info.plist](Support/Info.plist). `scripts/bundle.sh`, the CI and release workflows and the app's Quit menu all read it from there, so the app, the zip, the disk image and the release follow it. To rename, change those two values, then find and replace the name in the Markdown files.
-
-## Releases
-
-Every merge to `main` publishes a new GitHub Release with a universal `SkySlip.app`, as a disk image and a zip. Patch bumps by default; put `[minor]` or `[major]` in the PR title for bigger bumps. Releases are ad-hoc signed until Developer ID secrets are added. See [docs/RELEASING.md](docs/RELEASING.md).
+How the app gets its news, and how to build, run and release it, is in [DEVELOPMENT.md](DEVELOPMENT.md).
