@@ -41,6 +41,11 @@ final class NotchModel: ObservableObject {
         didSet { preferences.viewMode = viewMode }
     }
     @Published private(set) var cardIndex = 0
+    /// Which way the last card move went: 1 to the next card, -1 back. The next
+    /// card comes up from below and the previous one back down from above.
+    @Published private(set) var cardStep = 1
+    /// The prompt just copied, for 2 seconds, so its button can say so.
+    @Published private(set) var copiedPrompt: String?
     /// Which day is pulled down: 0 is today, up to 6 is a week back.
     @Published private(set) var dayIndex = 0
     @Published var geometry: NotchGeometry = .preview
@@ -58,6 +63,7 @@ final class NotchModel: ObservableObject {
     private let preferences: Preferences
     private let client: FeedClient?
     private var peekTimer: Task<Void, Never>?
+    private var copiedTimer: Task<Void, Never>?
 
     init(preferences: Preferences, client: FeedClient?) {
         self.preferences = preferences
@@ -175,12 +181,45 @@ final class NotchModel: ObservableObject {
     private func show(day index: Int) {
         guard index != dayIndex else { return }
         dayIndex = index
+        cardStep = 1
         cardIndex = 0
     }
 
+    /// Copies a prompt's exact text, without the quotes drawn round it or the
+    /// backticks that mark code, as the blog's Copy button does.
     func copyPrompt(_ text: String) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        NSPasteboard.general.setString(text.replacingOccurrences(of: "`", with: ""), forType: .string)
+        copiedPrompt = text
+        copiedTimer?.cancel()
+        copiedTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled else { return }
+            self.copiedPrompt = nil
+        }
+    }
+
+    /// List's Copy prompt is a link in the item's paragraph, so it carries the
+    /// prompt in a URL of its own that `follow(_:)` copies instead of opening.
+    static func copyURL(for prompt: String) -> URL {
+        var components = URLComponents()
+        components.scheme = copyScheme
+        components.host = "copy"
+        components.queryItems = [URLQueryItem(name: "prompt", value: prompt)]
+        return components.url!
+    }
+
+    private static let copyScheme = "daily-prompt"
+
+    /// A link in the panel: a prompt's Copy link copies it, anything else opens.
+    func follow(_ url: URL) {
+        if url.scheme == Self.copyScheme {
+            if let prompt = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "prompt" })?.value {
+                copyPrompt(prompt)
+            }
+            return
+        }
+        open(url)
     }
 
     // MARK: Private
@@ -188,6 +227,7 @@ final class NotchModel: ObservableObject {
     private func moveCard(by step: Int) {
         let next = cardIndex + step
         guard cards.indices.contains(next) else { return }
+        cardStep = step
         cardIndex = next
     }
 
@@ -216,7 +256,7 @@ final class NotchModel: ObservableObject {
     // MARK: Snapshots
 
     /// A model frozen in one state, for rendering snapshots.
-    static func preview(feed: Feed, mode: Mode, viewMode: ViewMode, cardIndex: Int = 0, dayIndex: Int = 0, unread: Bool) -> NotchModel {
+    static func preview(feed: Feed, mode: Mode, viewMode: ViewMode, cardIndex: Int = 0, dayIndex: Int = 0, unread: Bool, copied: Bool = false) -> NotchModel {
         let defaults = UserDefaults(suiteName: "daily-preview")!
         defaults.removePersistentDomain(forName: "daily-preview")
         let preferences = Preferences(defaults: defaults)
@@ -227,6 +267,11 @@ final class NotchModel: ObservableObject {
         model.viewMode = viewMode
         model.dayIndex = dayIndex
         model.cardIndex = cardIndex
+        if copied {
+            // Cards: the card shown. List: the first prompt.
+            let card = viewMode == .cards && model.cards.indices.contains(cardIndex) ? model.cards[cardIndex] : model.cards.first { $0.item.isPrompt }
+            model.copiedPrompt = card?.item.title
+        }
         return model
     }
 }

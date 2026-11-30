@@ -6,6 +6,11 @@ import Combine
 ///
 ///   DAILY_DEBUG=1 DAILY_CAPTURE_DIR=/tmp/shots open build/*.app
 ///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture
+///   scripts/debug.sh key:up | key:down | key:w | key:s | key:left | key:right | key:t | key:esc
+///   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
+///
+/// `key:` and `click:` post real events to the panel, so they go through the
+/// same monitors and views as a person's keys and clicks.
 ///
 /// Each change saves what the panel is really drawing (the live view, not a
 /// re-render) to DAILY_CAPTURE_DIR.
@@ -54,6 +59,10 @@ final class DebugHooks {
             .debounce(for: .milliseconds(700), scheduler: RunLoop.main)
             .sink { [weak self] mode, view, day, card in self?.capture("\(mode)-\(view)-day\(day)-card\(card)") }
             .store(in: &cancellables)
+        model.$copiedPrompt
+            .dropFirst()
+            .sink { prompt in Self.log("copied \(prompt.map { "\"\($0)\"" } ?? "cleared")") }
+            .store(in: &cancellables)
     }
 
     private func run(_ command: String) {
@@ -71,8 +80,40 @@ final class DebugHooks {
         case "today": model.showToday()
         case "hide": model.hideForToday()
         case "capture": capture("manual")
+        case let key where key.hasPrefix("key:"): press(String(key.dropFirst(4)))
+        case let click where click.hasPrefix("click:"): self.click(String(click.dropFirst(6)))
         default: Self.log("unknown command \(command)")
         }
+    }
+
+    private static let keyCodes: [String: (UInt16, String)] = [
+        "up": (126, "\u{F700}"), "down": (125, "\u{F701}"), "left": (123, "\u{F702}"), "right": (124, "\u{F703}"),
+        "w": (13, "w"), "s": (1, "s"), "j": (38, "j"), "k": (40, "k"), "t": (17, "t"), "esc": (53, "\u{1B}"),
+    ]
+
+    private func press(_ name: String) {
+        guard let (code, characters) = Self.keyCodes[name],
+              let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: panel.windowNumber, context: nil, characters: characters,
+                                           charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+        else { return Self.log("unknown key \(name)") }
+        NSApp.postEvent(event, atStart: false)
+    }
+
+    /// A left click on the panel: a press, then a release a moment later.
+    private func click(_ point: String) {
+        let parts = point.split(separator: ",").compactMap { Double($0) }
+        guard parts.count == 2 else { return Self.log("click needs x,y") }
+        // Window coordinates run up from the bottom.
+        let location = NSPoint(x: parts[0], y: panel.frame.height - parts[1])
+        let post = { [panel] (type: NSEvent.EventType) in
+            if let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                NSApp.postEvent(event, atStart: false)
+            }
+        }
+        post(.leftMouseDown)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { post(.leftMouseUp) }
     }
 
     /// `CGWindowListCreateImage` is marked unavailable in the macOS 15 SDK in

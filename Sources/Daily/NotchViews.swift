@@ -26,7 +26,7 @@ struct NotchRootView: View {
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.mode)
         .animation(.easeOut(duration: 0.2), value: model.viewMode)
         .environment(\.openURL, OpenURLAction { url in
-            model.open(url)
+            model.follow(url)
             return .handled
         })
         .contextMenu { NotchMenu(model: model) }
@@ -252,10 +252,20 @@ struct DailyList: View {
     @ObservedObject var model: NotchModel
     let day: Feed.Day
     @Environment(\.isSnapshot) private var isSnapshot
+    @Environment(\.snapshotListEnd) private var snapshotListEnd
 
     var body: some View {
         if isSnapshot {
-            content.frame(maxHeight: .infinity, alignment: .top).clipped()
+            if snapshotListEnd {
+                // The panel's height, with the List's end at the bottom of it
+                GeometryReader { space in
+                    content.fixedSize(horizontal: false, vertical: true)
+                        .frame(width: space.size.width, height: space.size.height, alignment: .bottom)
+                }
+                .clipped()
+            } else {
+                content.frame(maxHeight: .infinity, alignment: .top).clipped()
+            }
         } else {
             ScrollView { content }.scrollIndicators(.never)
         }
@@ -342,6 +352,16 @@ struct ItemRow: View {
             link.link = extra.url
             text += separator + link
         }
+        if item.isPrompt {
+            // "Copy prompt", as on the blog's List; it says "Copied" for 2 seconds.
+            var separator = AttributedString(" · ")
+            separator.font = Theme.body(12)
+            separator.foregroundColor = Theme.muted
+            var copy = AttributedString(model.copiedPrompt == item.title ? "✓ Copied" : "Copy prompt")
+            copy.font = Theme.body(12)
+            copy.link = NotchModel.copyURL(for: item.title)
+            text += separator + copy
+        }
         return text
     }
 }
@@ -365,9 +385,11 @@ struct DailyCards: View {
     var body: some View {
         let cards = day.cards
         if cards.indices.contains(model.cardIndex) {
+            // Like a phone feed: the next card comes up from below, the previous
+            // one back down from above.
             Poster(model: model, card: cards[model.cardIndex])
                 .id(model.cardIndex)
-                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 24)), removal: .opacity))
+                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 24 * CGFloat(model.cardStep))), removal: .opacity))
                 .animation(.easeOut(duration: 0.22), value: model.cardIndex)
         }
     }
@@ -416,12 +438,17 @@ struct Poster: View {
                         }
                         Spacer()
                         if card.item.isPrompt {
+                            // A tick for 2 seconds once copied, as on the blog's Cards.
+                            let copied = model.copiedPrompt == card.item.title
                             Button { model.copyPrompt(card.item.title) } label: {
-                                Image(systemName: "doc.on.doc").font(.system(size: 11))
+                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 11, weight: copied ? .bold : .regular))
+                                    .frame(width: 16, height: 16)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .help("Copy prompt")
-                            .accessibilityLabel("Copy prompt")
+                            .help(copied ? "Copied" : "Copy prompt")
+                            .accessibilityLabel(copied ? "Copied" : "Copy prompt")
                         }
                     }
                     .font(Theme.heading(10, .regular))
