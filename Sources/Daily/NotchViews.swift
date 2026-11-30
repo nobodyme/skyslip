@@ -192,7 +192,7 @@ struct DayNav: View {
                 Spacer()
                 HStack(spacing: 14) {
                     if let newer = feed.newer(than: model.dayIndex) {
-                        link("\(DayFormat.weekdayShort(feed.days[newer].date)) ›", help: "Next day, \(label(feed.days[newer].date))") { model.showNewerDay() }
+                        link("\(DayFormat.weekdayShort(feed.days[newer].date)) ›", help: "Next day, \(label(feed.days[newer].date)) (→)") { model.showNewerDay() }
                     }
                     if model.dayIndex >= 2 {
                         link("Today", help: "Back to today (T)") { model.showToday() }
@@ -213,9 +213,9 @@ struct DayNav: View {
     @ViewBuilder private var older: some View {
         switch feed.older(than: model.dayIndex) {
         case .day(let index):
-            link("‹ \(DayFormat.weekdayShort(feed.days[index].date))", help: "Previous day, \(label(feed.days[index].date))") { model.showOlderDay() }
+            link("‹ \(DayFormat.weekdayShort(feed.days[index].date))", help: "Previous day, \(label(feed.days[index].date)) (←)") { model.showOlderDay() }
         case .blog(let earlier):
-            link("‹ \(DayFormat.weekdayShort(earlier.date)) ↗", help: "\(label(earlier.date)) on the blog") { model.showOlderDay() }
+            link("‹ \(DayFormat.weekdayShort(earlier.date)) ↗", help: "\(label(earlier.date)) on the blog (←)") { model.showOlderDay() }
         case .none:
             EmptyView()
         }
@@ -384,20 +384,59 @@ struct DailyCards: View {
 
     var body: some View {
         let cards = day.cards
-        if cards.indices.contains(model.cardIndex) {
-            // Like a phone feed: the next card comes up from below, the previous
-            // one back down from above.
-            Poster(model: model, card: cards[model.cardIndex])
-                .id(model.cardIndex)
-                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 24 * CGFloat(model.cardStep))), removal: .opacity))
-                .animation(.easeOut(duration: 0.22), value: model.cardIndex)
+        VStack(spacing: 12) {
+            ZStack {
+                if cards.indices.contains(model.cardIndex) {
+                    // Like a phone feed: the next card comes up from below, the previous
+                    // one back down from above.
+                    Poster(model: model, card: cards[model.cardIndex])
+                        .id(model.cardIndex)
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 24 * CGFloat(model.cardStep))), removal: .opacity))
+                }
+            }
+            .frame(width: Poster.size.width, height: Poster.size.height)
+            .animation(.easeOut(duration: 0.22), value: model.cardIndex)
+            KeyHint()
         }
     }
 }
 
+/// What the arrow keys do, under the poster, as on the blog: "↑ ↓ cards  ← → days".
+struct KeyHint: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            key("↑")
+            key("↓")
+            Text("cards")
+            key("←").padding(.leading, 8)
+            key("→")
+            Text("days")
+        }
+        .font(Theme.heading(12, .regular))
+        .foregroundStyle(Theme.muted)
+        .frame(height: 18)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Up and down arrows change cards, left and right arrows change days")
+    }
+
+    private func key(_ symbol: String) -> some View {
+        Text(symbol)
+            .font(Theme.heading(11, .regular))
+            .padding(.horizontal, 3)
+            .frame(minWidth: 18, minHeight: 18)
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.border))
+    }
+}
+
 struct Poster: View {
+    static let size = CGSize(width: 420, height: 490)
+
     @ObservedObject var model: NotchModel
     let card: Card
+    /// How far the poster follows a mouse drag, in points (down is positive).
+    @State private var dragOffset: CGFloat = 0
+    /// Once a press moves 6 points it's a drag, and never opens the post.
+    @State private var isDragging = false
 
     var body: some View {
         let ink = Color(hex: card.section.ink)
@@ -422,7 +461,7 @@ struct Poster: View {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(styled(card.item.isPrompt ? "“\(card.item.title)”" : card.item.title,
-                                font: card.item.isPrompt ? Theme.heading(26, .heavy).italic() : Theme.heading(26, .heavy),
+                                font: Theme.heading(26, .heavy),
                                 code: .system(size: 24, weight: .bold, design: .monospaced)))
                         .kerning(-0.9)
                         .fixedSize(horizontal: false, vertical: true)
@@ -460,10 +499,44 @@ struct Poster: View {
             .padding(.vertical, 18)
         }
         .foregroundStyle(ink)
-        .frame(width: 420, height: 490)
+        .frame(width: Self.size.width, height: Self.size.height)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.dark(card.shade)))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
-        .onTapGesture { model.open(card.item.url) }
+        .offset(y: dragOffset)
+        .gesture(pressOrDrag)
+    }
+
+    /// A click opens the post. A drag moves the poster with the mouse, as on the
+    /// blog: up for the next card, down for the one before. Let go past a sixth
+    /// of the poster, or flick it, and it moves one card; short of that it
+    /// springs back. Trackpad swipes are scroll events, handled by NotchController.
+    /// The poster's own links and Copy button are buttons, which take their
+    /// clicks first.
+    private var pressOrDrag: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                let dy = value.translation.height
+                if !isDragging, abs(dy) < 6, abs(value.translation.width) < 6 { return }
+                isDragging = true
+                // Past the first or last card there's nowhere to go: it gives a little, then stops.
+                let canMove = dy < 0 ? model.cardIndex < model.cards.count - 1 : model.cardIndex > 0
+                dragOffset = canMove ? dy : dy / 4
+            }
+            .onEnded { value in
+                defer { isDragging = false }
+                guard isDragging else {
+                    model.open(card.item.url)
+                    return
+                }
+                let dy = value.translation.height
+                // A flick: over 0.4 points per millisecond, the way the drag went.
+                let flick = abs(value.velocity.height) > 400 && (value.velocity.height < 0) == (dy < 0)
+                let moved = (abs(dy) > Self.size.height / 6 || flick) && (dy < 0 ? model.nextCard() : model.previousCard())
+                // Moved: this poster fades out where it was let go. Otherwise it springs back.
+                if !moved {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragOffset = 0 }
+                }
+            }
     }
 }
