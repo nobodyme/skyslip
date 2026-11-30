@@ -7,7 +7,7 @@ public enum ViewMode: String, CaseIterable, Sendable {
 
 /// What the app remembers between launches, in `UserDefaults`.
 public final class Preferences: @unchecked Sendable {
-    public static let defaultFeedURL = URL(string: "https://nobodyme.github.io/blog/daily/latest.json")!
+    public static let defaultFeedURL = URL(string: "https://thecuriousengineer.dev/daily/latest.json")!
 
     private let defaults: UserDefaults
 
