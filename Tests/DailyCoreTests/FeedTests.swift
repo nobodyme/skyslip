@@ -27,19 +27,22 @@ final class FeedTests: XCTestCase {
         XCTAssertFalse(top.item.isPrompt)
     }
 
-    func testCardsNumberWithinTheirSectionAndCycleShades() throws {
+    func testCardsCountThroughTheDayAndCycleShadesWithinTheirSection() throws {
         let cards = try Feed.decode(fixture()).latest.cards
         let builders = cards.filter { $0.section.heading == "Builders" }
         XCTAssertEqual(builders.count, 9)
-        XCTAssertEqual(builders[0].position, "1 / 9")
-        XCTAssertEqual(builders[0].number, "01")
+        XCTAssertEqual(cards[0].position, "1 / \(cards.count)")
+        XCTAssertEqual(cards[0].number, "01")
+        let firstBuilder = try XCTUnwrap(cards.firstIndex { $0.section.heading == "Builders" })
+        XCTAssertEqual(builders[0].position, "\(firstBuilder + 1) / \(cards.count)", "counts on from the sections before it")
+        XCTAssertEqual(builders[0].number, String(format: "%02d", firstBuilder + 1))
         // Like the blog's nth-child(4n + …): base, lighter, deeper, palest, then base again.
         XCTAssertEqual(builders.map(\.shade), [
             "#F06A24", "#F59A5C", "#D9611F", "#FBBF8A",
             "#F06A24", "#F59A5C", "#D9611F", "#FBBF8A",
             "#F06A24",
         ])
-        XCTAssertEqual(cards.filter(\.item.isPrompt).map(\.position), ["1 / 2", "2 / 2"])
+        XCTAssertEqual(cards.filter(\.item.isPrompt).map(\.position), ["\(cards.count - 1) / \(cards.count)", "\(cards.count) / \(cards.count)"])
     }
 
     func testPagesBackThroughTheWeekThenToTheBlog() throws {
