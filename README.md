@@ -16,9 +16,6 @@
 </p>
 
 - **Never in your way.** It shows up once each morning with the top story, waits while you're in a full-screen app, and hides with one click (*Hide for today*). Left alone, it goes back up after 12 seconds.
-- **Waits its turn.** After that a small pill stays by the notch, with the day's section colours and how many stories are new, until you open it.
-- **The whole day, two ways.** Click the pill to read the day as **List** or **Cards**, the same two views as the blog. Your choice is remembered.
-- **The last 7 days.** Page back through the week without leaving the notch.
 - **Nothing to set up.** No account, no settings, no API key and no permissions to grant. It opens at login and works offline, from the last day it fetched.
 
 ## Install
