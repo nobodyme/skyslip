@@ -57,8 +57,8 @@ jobs:
 
       - name: Product name
         id: product
-        # The name people see, from Support/Info.plist: it names the app, the zip
-        # and the release. Later steps read it as $NAME.
+        # The name people see, from Support/Info.plist: it names the app, the zip,
+        # the disk image and the release. Later steps read it as $NAME.
         run: |
           name="$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" Support/Info.plist)"
           echo "name=$name" >> "$GITHUB_OUTPUT"
@@ -130,36 +130,15 @@ jobs:
         # Signs with $SIGN_IDENTITY when the step above set it, ad-hoc otherwise.
         run: scripts/bundle.sh
 
-      - name: Notarize and staple
+      - name: Notarize and staple the app
         if: steps.version.outputs.released == 'false' && env.SIGNING_ALL_SET == 'true'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: |
-          # Apple takes a zip, not a bare .app. This zip is only for the upload;
-          # the one that ships is made after stapling.
-          UPLOAD="$RUNNER_TEMP/notarize.zip"
-          ditto -c -k --keepParent "build/$NAME.app" "$UPLOAD"
-
-          xcrun notarytool submit "$UPLOAD" \
-            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" \
-            --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/notary.json"
-
-          STATUS="$(plutil -extract status raw "$RUNNER_TEMP/notary.json")"
-          if [ "$STATUS" != "Accepted" ]; then
-            # Apple's log says which file it rejected and why.
-            ID="$(plutil -extract id raw "$RUNNER_TEMP/notary.json")"
-            xcrun notarytool log "$ID" \
-              --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" || true
-            echo "::error::Notarization ended as '$STATUS'."
-            exit 1
-          fi
-
-          # Attach the ticket so the app opens on a Mac that is offline.
-          xcrun stapler staple "build/$NAME.app"
-          xcrun stapler validate "build/$NAME.app"
-          spctl --assess --type execute --verbose=2 "build/$NAME.app"
+        # Before packaging, so the zip and the disk image both carry the
+        # stapled app.
+        run: scripts/notarize.sh "build/$NAME.app"
 
       - name: Package
         if: steps.version.outputs.released == 'false'
@@ -172,28 +151,51 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$APP"
 
           mkdir -p dist
-          ZIP="$NAME-$VERSION.zip"
           # ditto, not zip: it keeps the bundle's symlinks, permissions and
           # extended attributes, which the signature depends on.
-          ditto -c -k --keepParent "$APP" "dist/$ZIP"
-          # Run inside dist so the checksum file names the zip without a path
-          # and `shasum -c` works wherever the two files are downloaded.
-          (cd dist && shasum -a 256 "$ZIP" > "$ZIP.sha256" && cat "$ZIP.sha256")
+          ditto -c -k --keepParent "$APP" "dist/$NAME-$VERSION.zip"
+          # Signs the image with $SIGN_IDENTITY when it is set, then mounts it
+          # and checks the app inside.
+          scripts/dmg.sh "dist/$NAME-$VERSION.dmg"
+
+      - name: Notarize and staple the disk image
+        if: steps.version.outputs.released == 'false' && env.SIGNING_ALL_SET == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          VERSION: ${{ steps.version.outputs.version }}
+        # Its own ticket, so Gatekeeper lets the image open without asking.
+        run: scripts/notarize.sh "dist/$NAME-$VERSION.dmg"
+
+      - name: Checksums and release notes
+        if: steps.version.outputs.released == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # After stapling, which changes the disk image. Run inside dist so each
+          # checksum file names its file without a path and `shasum -c` works
+          # wherever the files are downloaded.
+          cd dist
+          for f in "$NAME-$VERSION.dmg" "$NAME-$VERSION.zip"; do
+            shasum -a 256 "$f" > "$f.sha256"
+            cat "$f.sha256"
+          done
 
           # The top of the release notes; GitHub's generated notes follow it.
           if [ "$SIGNING_ALL_SET" = "true" ]; then
-            cat > dist/notes.md <<NOTES
+            cat > notes.md <<NOTES
           ## Install
 
-          Download the zip below, unzip it and move **$NAME.app** to Applications. Needs macOS 14 or later, on Apple silicon or Intel.
+          Download **$NAME-$VERSION.dmg** below, open it and drag **$NAME** onto **Applications**. Needs macOS 14 or later, on Apple silicon or Intel. The zip holds the same app, if you'd rather unzip it yourself.
 
           This build is signed with a Developer ID and notarized by Apple, so it opens normally.
           NOTES
           else
-            cat > dist/notes.md <<NOTES
+            cat > notes.md <<NOTES
           ## Install
 
-          Download the zip below, unzip it and move **$NAME.app** to Applications. Needs macOS 14 or later, on Apple silicon or Intel.
+          Download **$NAME-$VERSION.dmg** below, open it and drag **$NAME** onto **Applications**. Needs macOS 14 or later, on Apple silicon or Intel. The zip holds the same app, if you'd rather unzip it yourself.
 
           > [!IMPORTANT]
           > This build is **not signed with a Developer ID or notarized**, so macOS blocks it the first time. Try to open it once, then go to **System Settings › Privacy & Security**, scroll to Security and click **Open Anyway**. On macOS 14 you can instead right-click the app and choose **Open**.
@@ -241,6 +243,8 @@ jobs:
           # Creates the tag vX.Y.Z on the commit that was built, uploads the
           # files, then publishes. --notes goes above GitHub's generated notes.
           gh release create "v$VERSION" \
+            "dist/$NAME-$VERSION.dmg" \
+            "dist/$NAME-$VERSION.dmg.sha256" \
             "dist/$NAME-$VERSION.zip" \
             "dist/$NAME-$VERSION.zip.sha256" \
             --target "$GITHUB_SHA" \

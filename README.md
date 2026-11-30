@@ -24,8 +24,8 @@
 
 ## Install
 
-1. Download `SkySlip-<version>.zip` from the [latest release](https://github.com/nobodyme/skyslip/releases/latest), under **Assets**. You need macOS 14 or later, on Apple silicon or Intel.
-2. Unzip it and drag `SkySlip.app` into **Applications**. Run it from there: *Open at login* is only switched on for a copy in Applications.
+1. Download `SkySlip-<version>.dmg` from the [latest release](https://github.com/nobodyme/skyslip/releases/latest), under **Assets**. You need macOS 14 or later, on Apple silicon or Intel.
+2. Open it and drag `SkySlip` onto **Applications**. Run it from there: *Open at login* is only switched on for a copy in Applications. (There's a zip of the same app too, if you'd rather unzip it.)
 3. Open it. Releases aren't notarized by Apple yet, so the first time macOS refuses to open it. Go to **System Settings › Privacy & Security**, scroll to **Security** and click **Open Anyway** next to SkySlip. On macOS 14 you can instead right-click the app and choose **Open**. macOS remembers this, so later launches open normally.
 
 SkySlip has no Dock icon or menu bar item: it lives in the notch. **Right-click** the pill or the open panel for *Check for news now*, *Open on the blog*, *Open at login* and *Quit SkySlip*.
@@ -104,8 +104,8 @@ To point an installed copy at another feed: `defaults write com.nobodyme.daily f
 
 "SkySlip" is only the packaging name. The code is called `Daily` (the `Daily` and `DailyCore` targets, the `Daily` binary, the bundle id `com.nobodyme.daily`, the `DAILY_*` variables), so none of it changes with the name.
 
-The name itself is set once, in `CFBundleName` and `CFBundleDisplayName` in [Support/Info.plist](Support/Info.plist). `scripts/bundle.sh`, the CI and release workflows and the app's Quit menu all read it from there, so the app, the zip and the release follow it. To rename, change those two values, then find and replace the name in the Markdown files.
+The name itself is set once, in `CFBundleName` and `CFBundleDisplayName` in [Support/Info.plist](Support/Info.plist). `scripts/bundle.sh`, the CI and release workflows and the app's Quit menu all read it from there, so the app, the zip, the disk image and the release follow it. To rename, change those two values, then find and replace the name in the Markdown files.
 
 ## Releases
 
-Every merge to `main` publishes a new GitHub Release with a zipped, universal `SkySlip.app`. Patch bumps by default; put `[minor]` or `[major]` in the PR title for bigger bumps. Releases are ad-hoc signed until Developer ID secrets are added. See [docs/RELEASING.md](docs/RELEASING.md).
+Every merge to `main` publishes a new GitHub Release with a universal `SkySlip.app`, as a disk image and a zip. Patch bumps by default; put `[minor]` or `[major]` in the PR title for bigger bumps. Releases are ad-hoc signed until Developer ID secrets are added. See [docs/RELEASING.md](docs/RELEASING.md).
