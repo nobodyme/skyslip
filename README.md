@@ -28,7 +28,7 @@ SkySlip has no Dock icon or menu bar item: it lives in the notch. **Right-click*
 
 Found a bug? *Report a bug…* opens a GitHub issue with your app version, macOS version, Mac and whether it has a notch already filled in. Nothing is sent until you submit it. Ideas are welcome too, under [Issues](https://github.com/nobodyme/skyslip/issues/new/choose).
 
-To update, quit SkySlip, then replace the app in Applications with the new one.
+SkySlip keeps itself up to date. Once a day it checks for a new release, downloads it in the background and installs it the next time it quits, which for an app that opens at login is usually when you restart. Nothing pops up. To update right away, right-click and choose *Check for updates…*.
 
 ## Using it
 

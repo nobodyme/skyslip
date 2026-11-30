@@ -18,6 +18,15 @@ import DailyCore
 /// and closes it again. `about` opens the About window and captures it.
 /// `bug-url` logs the link *Report a bug…* would open, without opening it.
 ///
+///   scripts/debug.sh check-updates | windows | quit
+///
+/// `check-updates` is the menu's "Check for updates…", and captures Sparkle's
+/// windows every 3 seconds for 30 seconds (its alerts are modal, and block
+/// commands until they close). `windows` captures every
+/// other window the app has open, such as Sparkle's. `quit` quits the way the
+/// menu's Quit does, so an update Sparkle has downloaded gets installed (a
+/// `pkill` would skip that).
+///
 /// `key:`, `click:` and `drag:` post real events to the panel, so they go through
 /// the same monitors and views as a person's keys and clicks. `swipe:` posts the
 /// scroll events of one hard trackpad swipe (fingers moving, then momentum),
@@ -99,6 +108,9 @@ final class DebugHooks {
         case let clock where clock.hasPrefix("clock:"): setClock(String(clock.dropFirst(6)))
         case "menu": openAndCaptureMenu()
         case "about": showAndCaptureAbout()
+        case "check-updates": checkForUpdatesAndCapture()
+        case "windows": captureOtherWindows()
+        case "quit": NSApp.terminate(nil)
         case "bug-url": Self.log("bug-url \(AboutAndFeedback.bugReportURL(hasNotch: model.geometry.hasNotch)?.absoluteString ?? "none")")
         case let key where key.hasPrefix("key:"): press(String(key.dropFirst(4)))
         case let click where click.hasPrefix("click:"): self.click(String(click.dropFirst(6)))
@@ -243,6 +255,25 @@ final class DebugHooks {
                                           windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
             NSApp.postEvent(event, atStart: false)
         }
+    }
+
+    private func checkForUpdatesAndCapture() {
+        model.updates?.checkForUpdates()
+        var ticks = 0
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                ticks += 1
+                self?.captureOtherWindows()
+                if ticks >= 10 { timer.invalidate() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func captureOtherWindows() {
+        let windows = NSApp.windows.filter { $0.isVisible && $0 !== panel }
+        if windows.isEmpty { Self.log("no other windows") }
+        for window in windows { capture("window-\(window.title.isEmpty ? "untitled" : window.title)", window: window.windowNumber) }
     }
 
     private func showAndCaptureAbout() {

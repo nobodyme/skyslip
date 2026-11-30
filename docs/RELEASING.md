@@ -11,7 +11,8 @@ Every merge to `main` publishes a new [GitHub Release](https://github.com/nobody
 3. Builds the universal app (`scripts/bundle.sh`) with that version stamped into its `Info.plist`. The build number (`CFBundleVersion`) is the workflow's run number.
 4. Signs and notarizes it, if the signing secrets are set (see below).
 5. Packs it two ways: a disk image (`scripts/dmg.sh`) that people open and drag onto the Applications link inside, and a zip. The disk image is mounted and the app inside checked before it ships. With the signing secrets set, the disk image is signed and notarized too.
-6. Creates the tag `vX.Y.Z` and a release with four files: `SkySlip-X.Y.Z.dmg`, `SkySlip-X.Y.Z.zip` and a `.sha256` checksum for each.
+6. Signs the zip for updates and writes `appcast.xml` (`scripts/appcast.sh`), if the updates key is set (see below).
+7. Creates the tag `vX.Y.Z` and a release with `SkySlip-X.Y.Z.dmg`, `SkySlip-X.Y.Z.zip`, a `.sha256` checksum for each, and `appcast.xml`.
 
 A push that only changes Markdown files, `docs/`, `LICENSE*` or `.gitignore` does not release. To release `main` anyway, run the **Release** workflow by hand from the Actions tab.
 
@@ -64,6 +65,38 @@ base64 -i DeveloperID.p12 | pbcopy
 With the secrets set, the workflow imports the certificate into a temporary keychain and signs the app with it. `scripts/notarize.sh` sends the app to Apple with `xcrun notarytool submit --wait` and staples the ticket with `xcrun stapler staple`. The disk image is then built from the stapled app, signed, and notarized and stapled the same way, so both the image and the app inside it open without a warning, even offline. The keychain is deleted when the job ends.
 
 Notarizing twice adds a few minutes to a signed release. Ad-hoc releases leave the disk image unsigned: an ad-hoc signature on it wouldn't get it past Gatekeeper, so it relies on the app's own signature.
+
+## Updates
+
+Installed copies update themselves with [Sparkle](https://sparkle-project.org). Once a day they fetch
+
+```
+https://github.com/nobodyme/skyslip/releases/latest/download/appcast.xml
+```
+
+GitHub always serves that link from the newest release, so each release only lists itself. The appcast gives the new version, its build number (Sparkle compares `CFBundleVersion`, the workflow's run number) and the zip's URL and EdDSA signature. The app downloads the zip, refuses it unless the signature matches `SUPublicEDKey` in `Support/Info.plist`, and installs it when it quits.
+
+The signing key is free and has nothing to do with Apple: it's an ed25519 key pair made by Sparkle's `generate_keys`. Set it up once:
+
+```sh
+swift build                                        # fetches Sparkle and its tools
+.build/artifacts/sparkle/Sparkle/bin/generate_keys # makes the key in your login keychain and prints the public key
+```
+
+1. Put the printed public key in `SUPublicEDKey` in `Support/Info.plist`.
+2. Export the private key and add it as the `SPARKLE_PRIVATE_KEY` repository secret:
+
+   ```sh
+   .build/artifacts/sparkle/Sparkle/bin/generate_keys -x sparkle-private-key.txt
+   gh secret set SPARKLE_PRIVATE_KEY < sparkle-private-key.txt
+   rm sparkle-private-key.txt
+   ```
+
+Keep the key in your keychain (or another safe place): every future update must be signed with it. If it's lost, installed copies can't update any more and people have to download the app again by hand.
+
+Without `SPARKLE_PRIVATE_KEY` a release has no `appcast.xml` and the run shows a warning. Since installed copies always read the latest release's appcast, they won't see an update until a release that has one.
+
+Ad-hoc signed builds are signed without the hardened runtime: under it macOS only loads frameworks from the same team, and an ad-hoc signature has no team, so the app couldn't load Sparkle. Developer ID builds keep the hardened runtime, which notarization needs.
 
 ## Installing from a release
 

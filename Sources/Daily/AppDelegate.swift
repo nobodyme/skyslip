@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controller: NotchController!
     private var timer: Timer?
     private var scheduledRefresh: Task<Void, Never>?
+    private let updates = Updates()
     private var observers: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -22,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         model = NotchModel(preferences: preferences, client: client)
         model.didRefresh = { [weak self] in self?.scheduleNextCheck() }
+        model.updates = updates
         controller = NotchController(model: model)
 
         // A background app people forget they installed is the point: start it at
