@@ -172,8 +172,10 @@ final class NotchController {
         }
     }
 
-    /// Esc closes; ↑/↓, W/S and the scroll wheel move between cards, like the blog's
-    /// Cards; ←/→ move between days and T jumps back to today.
+    /// Esc closes. In Cards, the keys move like a phone feed, as on the blog:
+    /// ↑ / W bring the next card up from below and ↓ / S bring the previous one
+    /// back down. The scroll wheel pages them too. ←/→ move between days (the blog
+    /// has no keys for that, so they don't clash), and T jumps back to today.
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard model.mode == .expanded else { return event }
         if event.type == .keyDown {
@@ -182,8 +184,8 @@ final class NotchController {
             case 123: model.showOlderDay(); return nil // ←
             case 124: model.showNewerDay(); return nil // →
             case 17: model.showToday(); return nil // T, as on the blog
-            case 126, 13, 40: if model.viewMode == .cards { model.previousCard(); return nil } // ↑ W K
-            case 125, 1, 38: if model.viewMode == .cards { model.nextCard(); return nil } // ↓ S J
+            case 126, 13: if model.viewMode == .cards { model.nextCard(); return nil } // ↑ W
+            case 125, 1: if model.viewMode == .cards { model.previousCard(); return nil } // ↓ S
             default: break
             }
             return event

@@ -39,10 +39,20 @@ private struct SnapshotKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+/// A snapshot of the List's end instead of its start, where the prompts are.
+private struct SnapshotListEndKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     var isSnapshot: Bool {
         get { self[SnapshotKey.self] }
         set { self[SnapshotKey.self] = newValue }
+    }
+
+    var snapshotListEnd: Bool {
+        get { self[SnapshotListEndKey.self] }
+        set { self[SnapshotListEndKey.self] = newValue }
     }
 }
 

@@ -45,11 +45,12 @@ When it's pulled down, the blog's day links sit either side of the List | Cards 
 
 | Do this | Press |
 | --- | --- |
-| Move between cards | ↑ / ↓, W / S, or scroll / swipe |
+| Next card / previous card | ↑ or W / ↓ or S, like a phone feed (or scroll / swipe) |
 | Move between days | ← / → |
 | Go to today | T |
 | Close | Esc, or click outside |
 | Open an item's X post | Click it |
+| Copy a prompt of the day | *Copy prompt* in List, the copy icon in Cards |
 
 Clicking elsewhere doesn't dismiss the peek, so it isn't gone before you've seen it.
 
@@ -91,6 +92,8 @@ open build/SkySlip.app --args --reset
 # Drive and capture the real running app (debug builds of behaviour, no Screen Recording needed)
 open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR=/tmp/live
 scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, capture
+scripts/debug.sh key:up   # real key presses (key:down, key:w, key:s, key:left, key:right, key:t, key:esc)
+scripts/debug.sh click:215,190   # a real click, in points from the panel's top-left
 
 # Redraw the app icon (Support/AppIcon.icns and docs/screenshots/icon.png) after changing scripts/make-icon.swift
 scripts/make-icon.sh
