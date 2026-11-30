@@ -10,8 +10,17 @@ A Mac app that shows the blog's Daily AI news in the notch. `CLAUDE.md` is a sym
 
 ## Names
 
-- **SkySlip is only the packaging name**, and it may change. It's set once, in `CFBundleName` and `CFBundleDisplayName` in `Support/Info.plist`. `scripts/bundle.sh`, the workflows and the app (`Product.name`) read it from there. Never write the product name into code, scripts or workflows.
+- **SkySlip is only the packaging name**, and it may change. It's set once, in `CFBundleName` and `CFBundleDisplayName` in `Support/Info.plist`. `scripts/bundle.sh`, the workflows and the app (`Product.name`) read it from there. Never write the product name into code, scripts or workflows. To rename, change those two values, then find and replace the name in the Markdown files.
 - Everything internal is called `Daily`: the `Daily` and `DailyCore` targets, the `Daily` binary, the bundle id `com.nobodyme.daily`, the `DAILY_*` environment variables.
+
+## The blog
+
+- The app's product page is https://thecuriousengineer.dev/products/skyslip/. The news comes from the blog's Daily, https://thecuriousengineer.dev/daily/, through its feed, `/daily/latest.json`.
+- The app, the README and those two pages describe the same thing, so they should agree: what the app does and promises, its wording, its views, keys and colours. When you work on anything they cover, compare them. If they've drifted, tell me what differs and suggest a change on whichever side is out of date, the blog included. The blog lives in its own repo, so suggest blog changes rather than making them.
+
+## Docs
+
+- `README.md` is for people using the app: what it does, installing it, using it. Its copy follows the product page. How it works inside, building, debugging and releasing go in `DEVELOPMENT.md`.
 
 ## Design
 
