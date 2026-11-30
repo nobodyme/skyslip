@@ -4,7 +4,7 @@
 
 <h1 align="center">SkySlip</h1>
 
-<p align="center"><b>Your morning AI news, dropped from the top of the screen.</b><br></br>SkySlip brings <a href="https://thecuriousengineer.dev/daily/">The Curious Engineer's Daily</a> to your Mac's notch, once each morning. <a href="https://thecuriousengineer.dev/products/skyslip/">Product page</a></p>
+<p align="center"><b>Your morning AI news, dropped from the top of the screen.</b><br></br>SkySlip brings <a href="https://thecuriousengineer.dev/daily/">The Curious Engineer's Daily</a> to your Mac's notch, once each morning.
 
 <p align="center">
   <img src="docs/screenshots/peek.png" width="620" alt="The notch dropped down with the day's top story, and Hide for today and See all 9 buttons">
