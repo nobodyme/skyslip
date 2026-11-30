@@ -5,7 +5,7 @@ import Combine
 /// Recording permission. Off unless launched with `DAILY_DEBUG=1`:
 ///
 ///   DAILY_DEBUG=1 DAILY_CAPTURE_DIR=/tmp/shots open build/*.app
-///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture
+///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture | refresh
 ///   scripts/debug.sh key:up | key:down | key:w | key:s | key:left | key:right | key:t | key:esc
 ///   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 ///
@@ -80,6 +80,7 @@ final class DebugHooks {
         case "today": model.showToday()
         case "hide": model.hideForToday()
         case "capture": capture("manual")
+        case "refresh": Task { await model.refresh() }
         case let key where key.hasPrefix("key:"): press(String(key.dropFirst(4)))
         case let click where click.hasPrefix("click:"): self.click(String(click.dropFirst(6)))
         default: Self.log("unknown command \(command)")

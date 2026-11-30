@@ -2,10 +2,12 @@ import AppKit
 import DailyCore
 
 /// Wires the app together and decides when to check the feed: at launch, when
-/// the Mac wakes or is unlocked, and every 30 minutes. The feed changes once a
-/// day, so that's plenty, and an unchanged feed is an empty 304.
+/// the Mac wakes or is unlocked, and on a timer. The timer checks every 30
+/// minutes until a new day lands, then rests for most of a day (`PollSchedule`).
+/// An unchanged feed is an empty 304.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var preferences: Preferences!
     private var model: NotchModel!
     private var controller: NotchController!
     private var timer: Timer?
@@ -13,11 +15,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let preferences = Preferences()
+        self.preferences = preferences
         let cache = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Daily", isDirectory: true)
         let client = FeedClient(url: preferences.feedURL, preferences: preferences, cacheDirectory: cache)
 
         model = NotchModel(preferences: preferences, client: client)
+        model.didRefresh = { [weak self] in self?.scheduleNextCheck() }
         controller = NotchController(model: model)
 
         // A background app people forget they installed is the point: start it at
@@ -42,13 +46,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.controller.reposition() }
         })
+    }
 
-        let timer = Timer(timeInterval: 30 * 60, repeats: true) { [weak self] _ in
+    /// Replaces the timer after every check, so a wake, an unlock or *Check for
+    /// news now* also moves it. A timer doesn't count time asleep, so the check
+    /// on wake is what keeps it honest.
+    private func scheduleNextCheck() {
+        timer?.invalidate()
+        let now = Date()
+        let next = PollSchedule.nextCheck(after: now, newestDay: preferences.newestDay, seenAt: preferences.newestDaySeenAt)
+        let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh(after: 0) }
         }
         timer.tolerance = 5 * 60
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        DebugHooks.log("next check in \(Int(next.timeIntervalSince(now) / 60)) min, at \(next.formatted(.iso8601))")
     }
 
     private func refresh(after seconds: Double) {

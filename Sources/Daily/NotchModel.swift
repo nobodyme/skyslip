@@ -60,6 +60,10 @@ final class NotchModel: ObservableObject {
     /// it's being read. Set by NotchController from the real pointer position.
     var isPointerOverPanel: () -> Bool = { false }
 
+    /// Called after every feed check, whatever started it and however it went,
+    /// so AppDelegate can set the next timed check.
+    var didRefresh: () -> Void = {}
+
     private let preferences: Preferences
     private let client: FeedClient?
     private var peekTimer: Task<Void, Never>?
@@ -90,10 +94,14 @@ final class NotchModel: ObservableObject {
         guard let client else { return }
         do {
             let result = try await client.fetch()
+            preferences.noteNewestDay(result.feed.latest.date, at: Date())
+            DebugHooks.log("feed \(result.changed ? "changed" : "unchanged (304)"), newest day \(result.feed.latest.date)")
             if result.changed || feed == nil { show(result.feed) } else { popIfDue() }
         } catch {
             NSLog("couldn't fetch the feed: \(error)")
+            DebugHooks.log("feed check failed: \(error)")
         }
+        didRefresh()
     }
 
     func show(_ new: Feed) {

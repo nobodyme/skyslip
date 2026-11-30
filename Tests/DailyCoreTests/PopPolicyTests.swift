@@ -56,6 +56,22 @@ final class PreferencesTests: XCTestCase {
         XCTAssertNil(preferences.lastSeenDate)
         XCTAssertNil(preferences.lastPeekedDate)
     }
+
+    func testRemembersWhenANewDayWasFirstSeen() {
+        let preferences = fresh()
+        let first = Date(timeIntervalSince1970: 1_000)
+        preferences.noteNewestDay("2026-11-30", at: first)
+        // Seen again later, or an older day from a stale copy: keep the first time.
+        preferences.noteNewestDay("2026-11-30", at: Date(timeIntervalSince1970: 2_000))
+        preferences.noteNewestDay("2026-11-29", at: Date(timeIntervalSince1970: 3_000))
+        XCTAssertEqual(preferences.newestDay, "2026-11-30")
+        XCTAssertEqual(preferences.newestDaySeenAt, first)
+
+        let next = Date(timeIntervalSince1970: 4_000)
+        preferences.noteNewestDay("2026-12-01", at: next)
+        XCTAssertEqual(preferences.newestDay, "2026-12-01")
+        XCTAssertEqual(preferences.newestDaySeenAt, next)
+    }
 }
 
 final class ColourTests: XCTestCase {

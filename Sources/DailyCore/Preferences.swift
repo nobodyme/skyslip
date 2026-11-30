@@ -22,6 +22,8 @@ public final class Preferences: @unchecked Sendable {
         static let etag = "feedETag"
         static let feedURL = "feedURL"
         static let launchedBefore = "launchedBefore"
+        static let newestDay = "newestDay"
+        static let newestDaySeenAt = "newestDaySeenAt"
     }
 
     /// Cards until someone picks List: one story at a time, in its colour, stands
@@ -47,6 +49,26 @@ public final class Preferences: @unchecked Sendable {
     public var etag: String? {
         get { defaults.string(forKey: Key.etag) }
         set { defaults.set(newValue, forKey: Key.etag) }
+    }
+
+    /// The newest day the feed has brought, and when the app first saw it. The
+    /// timer rests after a new day (see `PollSchedule`).
+    public private(set) var newestDay: String? {
+        get { defaults.string(forKey: Key.newestDay) }
+        set { defaults.set(newValue, forKey: Key.newestDay) }
+    }
+
+    public private(set) var newestDaySeenAt: Date? {
+        get { defaults.object(forKey: Key.newestDaySeenAt) as? Date }
+        set { defaults.set(newValue, forKey: Key.newestDaySeenAt) }
+    }
+
+    /// Records `day` as seen at `now` if it's newer than the newest day so far.
+    /// A day seen again, or an older one from a stale copy, keeps the first time.
+    public func noteNewestDay(_ day: String, at now: Date) {
+        if let newestDay, day <= newestDay { return }
+        newestDay = day
+        newestDaySeenAt = now
     }
 
     /// Where to read the feed from. Override with

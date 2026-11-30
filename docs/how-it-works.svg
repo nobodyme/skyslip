@@ -32,7 +32,7 @@
   <text class="kicker" x="38" y="58">EVERY MORNING</text>
   <text class="title" x="38" y="84">Daily job</text>
   <text class="detail" x="38" y="110">Grok picks the day's</text>
-  <text class="detail" x="38" y="128">AI news, around 9am</text>
+  <text class="detail" x="38" y="128">AI news, ~9am IST</text>
 
   <path class="arrow" d="M202 100 H232" marker-end="url(#a)"/>
 
@@ -64,9 +64,9 @@
   <rect class="card-accent" x="794" y="30" width="178" height="140" rx="12"/>
   <text class="kicker" x="812" y="58">YOUR MAC</text>
   <text class="title" x="812" y="84">SkySlip</text>
-  <text class="detail" x="812" y="110">Checks at launch, on</text>
-  <text class="detail" x="812" y="128">wake or unlock, and</text>
-  <text class="detail" x="812" y="146">every 30 minutes</text>
+  <text class="detail" x="812" y="110">At launch, wake, unlock</text>
+  <text class="detail" x="812" y="128">Every 30 min, but rests</text>
+  <text class="detail" x="812" y="146">~20 h after a new day</text>
 
   <path class="arrow-accent" d="M883 172 V214" marker-end="url(#b)"/>
   <path class="arrow" d="M792 150 C 740 190, 700 250, 636 250" marker-end="url(#a)"/>
