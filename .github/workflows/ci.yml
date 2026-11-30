@@ -61,3 +61,7 @@ jobs:
           lipo -archs "$APP/Contents/MacOS/Daily"
           lipo "$APP/Contents/MacOS/Daily" -verify_arch arm64 x86_64
           codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Pack and check the disk image
+        # Mounts the image and checks the app inside, as a release does.
+        run: scripts/dmg.sh

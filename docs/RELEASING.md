@@ -10,13 +10,14 @@ Every merge to `main` publishes a new [GitHub Release](https://github.com/nobody
 2. Works out the next version (`scripts/next-version.sh`).
 3. Builds the universal app (`scripts/bundle.sh`) with that version stamped into its `Info.plist`. The build number (`CFBundleVersion`) is the workflow's run number.
 4. Signs and notarizes it, if the signing secrets are set (see below).
-5. Creates the tag `vX.Y.Z` and a release with two files: `SkySlip-X.Y.Z.zip` and `SkySlip-X.Y.Z.zip.sha256`.
+5. Packs it two ways: a disk image (`scripts/dmg.sh`) that people open and drag onto the Applications link inside, and a zip. The disk image is mounted and the app inside checked before it ships. With the signing secrets set, the disk image is signed and notarized too.
+6. Creates the tag `vX.Y.Z` and a release with four files: `SkySlip-X.Y.Z.dmg`, `SkySlip-X.Y.Z.zip` and a `.sha256` checksum for each.
 
 A push that only changes Markdown files, `docs/`, `LICENSE*` or `.gitignore` does not release. To release `main` anyway, run the **Release** workflow by hand from the Actions tab.
 
 Releases run one at a time. If two merges land close together, the second waits for the first.
 
-Pull requests run `.github/workflows/ci.yml` instead: build, test and bundle, with no release.
+Pull requests run `.github/workflows/ci.yml` instead: build, test, bundle and pack the disk image, with no release.
 
 ## How the version is chosen
 
@@ -60,20 +61,22 @@ To make the first one: in Keychain Access, find "Developer ID Application: …" 
 base64 -i DeveloperID.p12 | pbcopy
 ```
 
-With the secrets set, the workflow imports the certificate into a temporary keychain, signs with it, sends the app to Apple with `xcrun notarytool submit --wait`, and staples the ticket with `xcrun stapler staple`. The keychain is deleted when the job ends.
+With the secrets set, the workflow imports the certificate into a temporary keychain and signs the app with it. `scripts/notarize.sh` sends the app to Apple with `xcrun notarytool submit --wait` and staples the ticket with `xcrun stapler staple`. The disk image is then built from the stapled app, signed, and notarized and stapled the same way, so both the image and the app inside it open without a warning, even offline. The keychain is deleted when the job ends.
+
+Notarizing twice adds a few minutes to a signed release. Ad-hoc releases leave the disk image unsigned: an ad-hoc signature on it wouldn't get it past Gatekeeper, so it relies on the app's own signature.
 
 ## Installing from a release
 
-1. Download `SkySlip-X.Y.Z.zip` from the [latest release](https://github.com/nobodyme/skyslip/releases/latest).
-2. Unzip it and move `SkySlip.app` to Applications.
+1. Download `SkySlip-X.Y.Z.dmg` from the [latest release](https://github.com/nobodyme/skyslip/releases/latest).
+2. Open it and drag `SkySlip` onto `Applications`. (Or download the zip, unzip it and move `SkySlip.app` to Applications.)
 3. Open it. Needs macOS 14 or later, on Apple silicon or Intel.
 
 If the release notes say the build is not notarized, macOS refuses the first time. Open **System Settings › Privacy & Security**, scroll to Security and click **Open Anyway**. On macOS 14 you can instead right-click the app and choose **Open**.
 
-To check the download against its checksum, put both files in one folder and run:
+To check the download against its checksum, put it and its `.sha256` file in one folder and run:
 
 ```sh
-shasum -a 256 -c SkySlip-X.Y.Z.zip.sha256
+shasum -a 256 -c SkySlip-X.Y.Z.dmg.sha256
 ```
 
 ## Building a release locally
@@ -82,4 +85,5 @@ shasum -a 256 -c SkySlip-X.Y.Z.zip.sha256
 scripts/bundle.sh                                  # version 0.1.0, build 1, from Support/Info.plist
 VERSION=0.3.1 BUILD_NUMBER=42 scripts/bundle.sh    # stamp a version
 SIGN_IDENTITY="Developer ID Application: …" scripts/bundle.sh
+scripts/dmg.sh                                     # build/SkySlip.dmg from build/SkySlip.app
 ```
