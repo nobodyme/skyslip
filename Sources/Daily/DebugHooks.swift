@@ -10,6 +10,11 @@ import Combine
 ///   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 ///   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (press, move dy points down (negative is up) over ms, release)
 ///   scripts/debug.sh swipe:up | swipe:down | swipe:flick | wheel:up | wheel:down
+///   scripts/debug.sh menu | about | bug-url
+///
+/// `menu` right-clicks the middle of the panel, captures the menu that opens
+/// and closes it again. `about` opens the About window and captures it.
+/// `bug-url` logs the link *Report a bug…* would open, without opening it.
 ///
 /// `key:`, `click:` and `drag:` post real events to the panel, so they go through
 /// the same monitors and views as a person's keys and clicks. `swipe:` posts the
@@ -41,6 +46,8 @@ final class DebugHooks {
     private var counter = 0
     private var cancellables: Set<AnyCancellable> = []
     private var observer: NSObjectProtocol?
+    private var menuObserver: NSObjectProtocol?
+    private var openMenu: NSMenu?
 
     static func installIfEnabled(model: NotchModel, panel: NSPanel) -> DebugHooks? {
         guard ProcessInfo.processInfo.environment["DAILY_DEBUG"] == "1" else { return nil }
@@ -85,6 +92,9 @@ final class DebugHooks {
         case "hide": model.hideForToday()
         case "capture": capture("manual")
         case "refresh": Task { await model.refresh() }
+        case "menu": openAndCaptureMenu()
+        case "about": showAndCaptureAbout()
+        case "bug-url": Self.log("bug-url \(AboutAndFeedback.bugReportURL(hasNotch: model.geometry.hasNotch)?.absoluteString ?? "none")")
         case let key where key.hasPrefix("key:"): press(String(key.dropFirst(4)))
         case let click where click.hasPrefix("click:"): self.click(String(click.dropFirst(6)))
         case let drag where drag.hasPrefix("drag:"): self.drag(String(drag.dropFirst(5)))
@@ -188,6 +198,59 @@ final class DebugHooks {
         }
     }
 
+    /// A right-click in the middle of the panel. The menu runs its own event
+    /// loop until it closes, so the capture and the close are set up first,
+    /// on the menu's own start notification.
+    private func openAndCaptureMenu() {
+        // Menus open on the main thread, and a nil queue calls back right there.
+        menuObserver = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, let menu = note.object as? NSMenu else { return }
+                if let menuObserver = self.menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
+                self.menuObserver = nil
+                Self.log("menu \(menu.items.map { $0.isSeparatorItem ? "---" : $0.title }.joined(separator: " | "))")
+                self.openMenu = menu
+                // .common, so it fires inside the menu's own event loop.
+                let timer = Timer(timeInterval: 0.6, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
+                        if let number = Self.ownWindows().first(where: { $0.layer == level })?.number {
+                            self?.capture("menu", window: number)
+                        }
+                        self?.openMenu?.cancelTracking()
+                        self?.openMenu = nil
+                    }
+                }
+                RunLoop.main.add(timer, forMode: .common)
+            }
+        }
+        let location = NSPoint(x: panel.frame.width / 2, y: panel.frame.height - 12)
+        if let event = NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+            NSApp.postEvent(event, atStart: false)
+        }
+    }
+
+    private func showAndCaptureAbout() {
+        AboutAndFeedback.showAbout()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, panel] in
+            guard let about = NSApp.windows.first(where: { $0.isVisible && $0 !== panel }) else { return Self.log("no About window") }
+            self?.capture("about", window: about.windowNumber)
+        }
+    }
+
+    /// This app's on-screen windows, menus included (they aren't in NSApp.windows).
+    private static func ownWindows() -> [(number: Int, layer: Int)] {
+        let info = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        let pid = Int(ProcessInfo.processInfo.processIdentifier)
+        return info.compactMap { window in
+            guard window[kCGWindowOwnerPID as String] as? Int == pid,
+                  let number = window[kCGWindowNumber as String] as? Int,
+                  let layer = window[kCGWindowLayer as String] as? Int else { return nil }
+            return (number, layer)
+        }
+    }
+
     /// `CGWindowListCreateImage` is marked unavailable in the macOS 15 SDK in
     /// favour of ScreenCaptureKit, but still works, and an app may capture its
     /// own windows without Screen Recording permission. Debug-only, so it's
@@ -198,11 +261,11 @@ final class DebugHooks {
         return unsafeBitCast(symbol, to: CreateImage.self)
     }()
 
-    private func capture(_ name: String) {
+    private func capture(_ name: String, window: Int? = nil) {
         guard let captureDir, let createImage = Self.createImage else { return }
         // .null bounds = the window's own bounds; 1<<3 = optionIncludingWindow;
         // 1|8 = boundsIgnoreFraming | bestResolution.
-        guard let image = createImage(.null, 1 << 3, UInt32(panel.windowNumber), 1 | 8)?.takeRetainedValue() else { return }
+        guard let image = createImage(.null, 1 << 3, UInt32(window ?? panel.windowNumber), 1 | 8)?.takeRetainedValue() else { return }
         let rep = NSBitmapImageRep(cgImage: image)
         counter += 1
         let file = captureDir.appendingPathComponent(String(format: "%02d-%@.png", counter, name))

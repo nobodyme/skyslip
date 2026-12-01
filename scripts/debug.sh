@@ -5,6 +5,7 @@
 #   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 #   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (a mouse drag; negative dy is up)
 #   scripts/debug.sh swipe:up|swipe:down|swipe:flick|wheel:up|wheel:down
+#   scripts/debug.sh menu|about|bug-url
 set -eu
 swift - "$1" <<'SWIFT'
 import Foundation
