@@ -64,6 +64,7 @@ final class NotchModel: ObservableObject {
     private let client: FeedClient?
     private var peekTimer: Task<Void, Never>?
     private var copiedTimer: Task<Void, Never>?
+    private var activeRefresh: Task<Void, Never>?
 
     init(preferences: Preferences, client: FeedClient?) {
         self.preferences = preferences
@@ -88,12 +89,22 @@ final class NotchModel: ObservableObject {
 
     func refresh() async {
         guard let client else { return }
-        do {
-            let result = try await client.fetch()
-            if result.changed || feed == nil { show(result.feed) } else { popIfDue() }
-        } catch {
-            NSLog("couldn't fetch the feed: \(error)")
+        if let activeRefresh {
+            await activeRefresh.value
+            return
         }
+        let task = Task { [weak self] in
+            do {
+                let result = try await client.fetch()
+                guard let self else { return }
+                if result.changed || self.feed == nil { self.show(result.feed) } else { self.popIfDue() }
+            } catch {
+                NSLog("couldn't fetch the feed: \(error)")
+            }
+        }
+        activeRefresh = task
+        await task.value
+        activeRefresh = nil
     }
 
     func show(_ new: Feed) {
@@ -104,6 +115,8 @@ final class NotchModel: ObservableObject {
         }
         feed = new
         if !new.days.indices.contains(dayIndex) { dayIndex = 0; cardIndex = 0 }
+        let count = day?.cards.count ?? 0
+        if cardIndex >= count { cardIndex = max(0, count - 1) }
         popIfDue()
     }
 
@@ -120,7 +133,7 @@ final class NotchModel: ObservableObject {
             collapsePeekLater()
         } else if isUnread, mode == .hidden {
             set(.pill)
-        } else if !isUnread, mode == .pill {
+        } else if !isUnread, mode == .pill, !isPointerOverPanel() {
             set(.hidden)
         }
     }
@@ -153,6 +166,7 @@ final class NotchModel: ObservableObject {
     }
 
     func open(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return }
         markRead()
         NSWorkspace.shared.open(url)
         set(.hidden)

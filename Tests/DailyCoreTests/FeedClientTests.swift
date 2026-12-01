@@ -86,4 +86,34 @@ final class FeedClientTests: XCTestCase {
         let result = try await local.fetch()
         XCTAssertEqual(result.feed.latest.count, 15)
     }
+
+    func testCorruptCacheOn304ClearsETagAndRefetches() async throws {
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: cache.appendingPathComponent("latest.json"))
+        preferences.etag = "\"stale\""
+        StubProtocol.responses = [
+            (304, [:], Data()),
+            (200, ["ETag": "\"fresh\""], try fixture()),
+        ]
+
+        let result = try await client.fetch()
+        XCTAssertTrue(result.changed)
+        XCTAssertEqual(result.feed.latest.date, "2026-11-29")
+        XCTAssertEqual(StubProtocol.requests.count, 2)
+        XCTAssertEqual(StubProtocol.requests[0].value(forHTTPHeaderField: "If-None-Match"), "\"stale\"")
+        XCTAssertNil(StubProtocol.requests[1].value(forHTTPHeaderField: "If-None-Match"))
+        XCTAssertEqual(preferences.etag, "\"fresh\"")
+        XCTAssertEqual(client.cached()?.latest.date, "2026-11-29")
+    }
+
+    func testFailedCacheWriteDoesNotAdvanceETag() async throws {
+        // Blocking file where the cache directory should be forces createDirectory/write to fail.
+        try Data().write(to: cache)
+        preferences.etag = "\"old\""
+        StubProtocol.responses = [(200, ["ETag": "\"new\""], try fixture())]
+
+        let result = try await client.fetch()
+        XCTAssertTrue(result.changed)
+        XCTAssertEqual(preferences.etag, "\"old\"")
+    }
 }

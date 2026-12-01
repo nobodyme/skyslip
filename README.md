@@ -4,14 +4,14 @@
 
 <h1 align="center">SkySlip</h1>
 
-<p align="center"><b>Your morning AI news, dropped from the top of the screen.</b><br></br>SkySlip brings <a href="https://thecuriousengineer.dev/daily/">The Curious Engineer's Daily</a> to your Mac's notch, once each morning.</p>
+<p align="center"><b>Your morning AI news, dropped from the top of the screen.</b><br>SkySlip brings <a href="https://thecuriousengineer.dev/daily/">The Curious Engineer's Daily</a> to your Mac's notch, once each morning.</p>
 
 <p align="center">
-  <img src="docs/screenshots/peek.png" width="620" alt="The notch dropped down with the day's top story, and Hide for today and See all 9 buttons">
+  <img src="docs/screenshots/peek.png" width="620" alt="The notch dropped down with the day's top story, and Hide for today and See all 15 buttons">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/list.png" width="300" alt="The whole day as a list, grouped under Top story, Builders and Product launches">
+  <img src="docs/screenshots/list.png" width="300" alt="The whole day as a list, grouped under Top story and Builders">
   <img src="docs/screenshots/cards.png" width="300" alt="The top story as a full-size blue card, with the List and Cards switch above it">
 </p>
 

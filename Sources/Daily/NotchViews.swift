@@ -116,12 +116,14 @@ struct PeekView: View {
             HStack {
                 Text("DAILY · TOP STORY").kerning(0.6)
                 Spacer()
-                Text("+\(day.count - 1) more").font(Theme.body(12))
+                if day.count > 1 {
+                    Text("+\(day.count - 1) more").font(Theme.body(12))
+                }
             }
             .font(Theme.body(12, .semibold))
             .foregroundStyle(Theme.muted)
 
-            if let top = day.topStory {
+            if let top = day.topStory ?? day.cards.first {
                 ItemRow(model: model, item: top.item, colour: top.section.shades.first ?? "#8B949E")
                     .lineLimit(4)
             }
@@ -367,11 +369,15 @@ struct ItemRow: View {
 }
 
 /// Text with `backticks` shown as code, the one formatting Daily allows.
+/// An unmatched trailing backtick is kept literally in the base font.
 func styled(_ text: String, font: Font, code: Font) -> AttributedString {
+    let parts = text.split(separator: "`", omittingEmptySubsequences: false)
+    let hasUnmatched = parts.count.isMultiple(of: 2)
     var out = AttributedString()
-    for (index, part) in text.split(separator: "`", omittingEmptySubsequences: false).enumerated() {
-        var run = AttributedString(String(part))
-        run.font = index % 2 == 1 ? code : font
+    for (index, part) in parts.enumerated() {
+        let isTrailingUnmatched = hasUnmatched && index == parts.count - 1
+        var run = AttributedString(isTrailingUnmatched ? "`" + part : String(part))
+        run.font = (!isTrailingUnmatched && index % 2 == 1) ? code : font
         out += run
     }
     return out
@@ -466,7 +472,8 @@ struct Poster: View {
                         .kerning(-0.9)
                         .fixedSize(horizontal: false, vertical: true)
                     if let gist = card.item.gist {
-                        Text(gist).font(Theme.heading(12, .semibold)).lineSpacing(2)
+                        Text(styled(gist, font: Theme.heading(12, .semibold), code: .system(size: 11.5, weight: .semibold, design: .monospaced)))
+                            .lineSpacing(2)
                     }
                     HStack(spacing: 4) {
                         Text("@\(card.item.handle)")

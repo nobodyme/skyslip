@@ -63,9 +63,10 @@ case "${1:-}" in
     "")
         cd "$(dirname "$0")/.."
         latest="$(git tag --list | latest_tag)"
-        # Every commit since the last release, not just the newest one: if two
-        # merges land close together and share a release, neither marker is lost.
-        bump="$(git log --format=%B ${latest:+"$latest..HEAD"} | bump_from_messages)"
+        # Every commit subject since the last release, not bodies: mentioning
+        # [minor] or [major] in a PR description must not trigger a bump, while
+        # two merges sharing a release keep the strongest marker from their titles.
+        bump="$(git log --format=%s ${latest:+"$latest..HEAD"} | bump_from_messages)"
         git tag --list | next_from_tags "$bump"
         ;;
     *)

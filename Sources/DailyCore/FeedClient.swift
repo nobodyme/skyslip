@@ -37,23 +37,37 @@ public final class FeedClient: @unchecked Sendable {
             let data = try Data(contentsOf: url)
             return Result(feed: try Feed.decode(data), changed: true)
         }
+        return try await fetchHTTP(sendingETag: true)
+    }
 
+    private func fetchHTTP(sendingETag: Bool) async throws -> Result {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        if let etag = preferences.etag, FileManager.default.fileExists(atPath: cacheFile.path) {
+        if sendingETag, let etag = preferences.etag, FileManager.default.fileExists(atPath: cacheFile.path) {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
 
-        if status == 304, let feed = cached() {
-            return Result(feed: feed, changed: false)
+        if status == 304 {
+            if let feed = cached() {
+                return Result(feed: feed, changed: false)
+            }
+            // The cached file was unreadable or corrupt: drop the ETag and fetch a fresh copy.
+            if sendingETag {
+                preferences.etag = nil
+                return try await fetchHTTP(sendingETag: false)
+            }
         }
         guard status == 200 else { throw FetchError.http(status) }
 
         let feed = try Feed.decode(data)
-        try? FileManager.default.createDirectory(at: cacheFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: cacheFile, options: .atomic)
-        preferences.etag = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag")
+        do {
+            try FileManager.default.createDirectory(at: cacheFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: cacheFile, options: .atomic)
+            preferences.etag = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag")
+        } catch {
+            // Leave the previous ETag in place so the next poll still gets 200 and retries caching.
+        }
         return Result(feed: feed, changed: true)
     }
 }
