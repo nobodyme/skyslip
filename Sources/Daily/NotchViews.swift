@@ -57,6 +57,11 @@ struct NotchMenu: View {
         }
         Toggle("Open at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.setEnabled($0) }))
         Divider()
+        Button("About \(Product.name)") { AboutAndFeedback.showAbout() }
+        if Product.repository != nil {
+            Button("Report a bug…") { AboutAndFeedback.reportBug(hasNotch: model.geometry.hasNotch) }
+        }
+        Divider()
         Button("Quit \(Product.name)") { NSApp.terminate(nil) }
     }
 }
