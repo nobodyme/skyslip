@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A story in the Daily
+    url: https://thecuriousengineer.dev/daily/
+    about: The news itself comes from the blog's Daily. This repo is only the Mac app.
