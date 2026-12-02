@@ -42,6 +42,8 @@ final class NotchController {
     private var monitors: [Any] = []
     private var cancellables: Set<AnyCancellable> = []
     private var scrollPager = ScrollPager()
+    private enum InnerScrollState { case inactive, deciding, active, paging }
+    private var innerScrollState: InnerScrollState = .inactive
     private var debugHooks: DebugHooks?
 
     init(model: NotchModel) {
@@ -191,12 +193,100 @@ final class NotchController {
             return event
         }
         guard event.type == .scrollWheel, model.viewMode == .cards else { return event }
-        switch scrollPager.handle(phase: Self.scrollPhase(of: event), deltaY: event.scrollingDeltaY, time: ProcessInfo.processInfo.systemUptime) {
+        let phase = Self.scrollPhase(of: event)
+        if shouldLetInnerScrollHandle(event, phase: phase) {
+            return event
+        }
+        switch scrollPager.handle(phase: phase, deltaY: event.scrollingDeltaY, time: ProcessInfo.processInfo.systemUptime) {
         case .next: model.nextCard()
         case .previous: model.previousCard()
         case nil: break
         }
         return nil
+    }
+
+    /// Lets a scrollable overflowing prompt box handle scroll gestures under the
+    /// pointer instead of paging to another card. A gesture that starts scrolling
+    /// the prompt keeps its momentum inside the box; once at the top or bottom edge,
+    /// the next fresh swipe chains straight to card paging.
+    private func shouldLetInnerScrollHandle(_ event: NSEvent, phase: ScrollPager.Phase) -> Bool {
+        let deltaY = Double(event.scrollingDeltaY)
+        switch phase {
+        case .wheel:
+            innerScrollState = .inactive
+            guard let sv = innerScrollView(for: event) else { return false }
+            return canInnerScroll(sv, deltaY: deltaY)
+        case .began:
+            guard let sv = innerScrollView(for: event), isOverflowing(sv) else {
+                innerScrollState = .paging
+                return false
+            }
+            if deltaY == 0 {
+                innerScrollState = .deciding
+                return true
+            }
+            if canInnerScroll(sv, deltaY: deltaY) {
+                innerScrollState = .active
+                return true
+            }
+            innerScrollState = .paging
+            return false
+        case .changed:
+            switch innerScrollState {
+            case .deciding:
+                guard deltaY != 0 else { return true }
+                if let sv = innerScrollView(for: event), canInnerScroll(sv, deltaY: deltaY) {
+                    innerScrollState = .active
+                    return true
+                }
+                innerScrollState = .paging
+                _ = scrollPager.handle(phase: .began, deltaY: 0, time: ProcessInfo.processInfo.systemUptime)
+                return false
+            case .active:
+                return true
+            case .paging, .inactive:
+                return false
+            }
+        case .ended, .momentum:
+            let keepInner = innerScrollState == .active || innerScrollState == .deciding
+            if phase == .momentum, event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
+                innerScrollState = .inactive
+            }
+            return keepInner
+        }
+    }
+
+    private func innerScrollView(for event: NSEvent) -> NSScrollView? {
+        guard let root = panel.contentView else { return nil }
+        let point = event.window === panel
+            ? event.locationInWindow
+            : panel.convertPoint(fromScreen: NSEvent.mouseLocation)
+        var view = root.hitTest(point)
+        while let current = view {
+            if let scrollView = current as? NSScrollView { return scrollView }
+            view = current.superview
+        }
+        return nil
+    }
+
+    private func isOverflowing(_ scrollView: NSScrollView) -> Bool {
+        guard let document = scrollView.documentView else { return false }
+        let visible = scrollView.contentView.documentVisibleRect
+        return document.bounds.height > visible.height + InnerScrollHandoff.edgeTolerance
+    }
+
+    private func canInnerScroll(_ scrollView: NSScrollView, deltaY: Double) -> Bool {
+        guard let document = scrollView.documentView else { return false }
+        let visible = scrollView.contentView.documentVisibleRect
+        let doc = document.bounds
+        return InnerScrollHandoff.canScroll(
+            visibleMinY: visible.minY,
+            visibleMaxY: visible.maxY,
+            documentMinY: doc.minY,
+            documentMaxY: doc.maxY,
+            isFlipped: document.isFlipped,
+            deltaY: deltaY
+        )
     }
 
     /// Where a scroll event sits in its swipe. A mouse wheel's events have no phase.
