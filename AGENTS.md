@@ -1,6 +1,6 @@
 # SkySlip
 
-A Mac app that shows the blog's Daily AI news in the notch. `CLAUDE.md` is a symlink to this file, so every agent reads the same rules. Edit `AGENTS.md`, not the symlink.
+A Mac app that shows the blog's Daily AI news in the notch.
 
 ## Priorities
 
@@ -24,7 +24,7 @@ A Mac app that shows the blog's Daily AI news in the notch. `CLAUDE.md` is a sym
 
 ## Design
 
-- If we are brainstorming a design, create an artifact to show me the diff of before and after, then build it based on my suggestions.
+- If we are brainstorming a design, create an artifact to show me the diff of before and after with options and your recommendation, then build it based on my suggestions.
 - Before sending a design artifact, open it in the built-in browser and check every before/after frame renders.
 - In design artifacts, mockups should look like the real app: render the states with `--snapshot` rather than redrawing them. Don't leave change markers (dashed outlines, highlights, strike-throughs) on all the time; put them behind a "Highlight changes" toggle that is off by default.
 - When I ask for design suggestions, check how popular apps in the space do it (notch apps, menu bar apps) and include that.
@@ -48,6 +48,5 @@ A Mac app that shows the blog's Daily AI news in the notch. `CLAUDE.md` is a sym
 - Never push to a branch whose PR is merged or closed; commits pushed there never reach main. The hook in `.claude/hooks/` blocks it. Branch from the latest main, cherry-pick, and open a new PR.
 - When a PR changes what the app looks like, include before and after screenshots in it.
 - Every merge to `main` that touches more than Markdown and `docs/` publishes a release. Put `[minor]` or `[major]` in the PR title for a bigger version bump.
-- Offer to raise a PR for typos you find, even when we're working on something else.
 - Check `gh pr view` before deleting a branch or worktree; `git branch --merged` can be wrong.
 - When a PR merges or a task ends, quit the app copies you started, and remove that worktree once `gh pr view` says merged.

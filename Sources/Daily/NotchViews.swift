@@ -57,6 +57,11 @@ struct NotchMenu: View {
         }
         Toggle("Open at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.setEnabled($0) }))
         Divider()
+        Button("About \(Product.name)") { AboutAndFeedback.showAbout() }
+        if Product.repository != nil {
+            Button("Report a bug…") { AboutAndFeedback.reportBug(hasNotch: model.geometry.hasNotch) }
+        }
+        Divider()
         Button("Quit \(Product.name)") { NSApp.terminate(nil) }
     }
 }
@@ -439,79 +444,290 @@ struct Poster: View {
 
     @ObservedObject var model: NotchModel
     let card: Card
-    /// How far the poster follows a mouse drag, in points (down is positive).
-    @State private var dragOffset: CGFloat = 0
-    /// Once a press moves 6 points it's a drag, and never opens the post.
-    @State private var isDragging = false
+    @Environment(\.isSnapshot) private var isSnapshot
+    private enum DragState: Equatable {
+        case idle
+        /// Pressed down, still within the 6pt click slop.
+        case pressing
+        /// Actively dragging; value is the vertical offset in points (down is positive).
+        case dragging(CGFloat)
+        /// Released past the move threshold; holds its offset while this poster fades out.
+        case moved(CGFloat)
+
+        var offset: CGFloat {
+            switch self {
+            case .idle, .pressing: 0
+            case .dragging(let y), .moved(let y): y
+            }
+        }
+    }
+
+    @State private var drag: DragState = .idle
+    @State private var dragToken = 0
+    @GestureState private var isGestureActive = false
 
     var body: some View {
         let ink = Color(hex: card.section.ink)
+        let layout = CardLayout.of(card.item)
         ZStack(alignment: .bottomTrailing) {
             Text(card.number)
                 .font(Theme.heading(96, .heavy))
                 .kerning(-5)
-                .foregroundStyle(ink.opacity(0.12))
+                .foregroundStyle(ink.opacity(layout == .longPrompt || layout == .denseHeadline ? 0.08 : 0.12))
                 .padding(.trailing, 16)
                 .offset(y: 12)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text(card.section.heading.uppercased())
-                    Spacer()
-                    Text(card.position)
+            Group {
+                switch layout {
+                case .longPrompt:
+                    longPromptBody(ink: ink)
+                case .standard, .compactHeadline, .denseHeadline:
+                    standardBody(ink: ink, layout: layout)
                 }
-                .font(Theme.heading(10, .semibold))
-                .kerning(0.8)
-
-                Spacer(minLength: 0)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(styled(card.item.isPrompt ? "“\(card.item.title)”" : card.item.title,
-                                font: Theme.heading(26, .heavy),
-                                code: .system(size: 24, weight: .bold, design: .monospaced)))
-                        .kerning(-0.9)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let gist = card.item.gist {
-                        Text(styled(gist, font: Theme.heading(12, .semibold), code: .system(size: 11.5, weight: .semibold, design: .monospaced)))
-                            .lineSpacing(2)
-                    }
-                    HStack(spacing: 4) {
-                        Text("@\(card.item.handle)")
-                        ForEach(Array(card.item.extras.enumerated()), id: \.offset) { _, extra in
-                            Text("·")
-                            Button { model.open(extra.url) } label: { Text("\(extra.label) ↗").underline() }
-                                .buttonStyle(.plain)
-                        }
-                        Spacer()
-                        if card.item.isPrompt {
-                            // A tick for 2 seconds once copied, as on the blog's Cards.
-                            let copied = model.copiedPrompt == card.item.title
-                            Button { model.copyPrompt(card.item.title) } label: {
-                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 11, weight: copied ? .bold : .regular))
-                                    .frame(width: 16, height: 16)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help(copied ? "Copied" : "Copy prompt")
-                            .accessibilityLabel(copied ? "Copied" : "Copy prompt")
-                        }
-                    }
-                    .font(Theme.heading(10, .regular))
-                    .padding(.top, 4)
-                }
-                Spacer(minLength: 0)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 18)
+            .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
         }
         .foregroundStyle(ink)
         .frame(width: Self.size.width, height: Self.size.height)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.dark(card.shade)))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
-        .offset(y: dragOffset)
+        .offset(y: drag.offset)
         .gesture(pressOrDrag)
+        .onChange(of: isGestureActive) { _, active in
+            guard !active else { return }
+            let token = dragToken
+            // Defer one turn so a normal `.onEnded` finishes first; if the gesture
+            // was cancelled without `.onEnded`, spring back to idle.
+            DispatchQueue.main.async {
+                guard dragToken == token else { return }
+                switch drag {
+                case .dragging:
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { drag = .idle }
+                case .pressing:
+                    drag = .idle
+                case .idle, .moved:
+                    break
+                }
+            }
+        }
+    }
+
+    private var quotedTitle: String {
+        card.item.isPrompt ? "“\(card.item.title)”" : card.item.title
+    }
+
+    private var headerRow: some View {
+        HStack {
+            Text(card.section.heading.uppercased())
+            Spacer()
+            Text(card.position)
+        }
+        .font(Theme.heading(10, .semibold))
+        .kerning(0.8)
+    }
+
+    /// Standard card (stories and short prompts): balanced 1.45× editorial hierarchy
+    /// (21pt Bold title / 14.5pt Regular gist in system sans), with compact and dense
+    /// step-downs if a story headline is unusually long.
+    private func standardBody(ink: Color, layout: CardLayout) -> some View {
+        let (titleSize, codeSize, titleWeight, tracking, titleLeading, gistSize, spacing):
+            (CGFloat, CGFloat, Font.Weight, CGFloat, CGFloat, CGFloat, CGFloat) = switch layout {
+            case .compactHeadline:
+                (18, 16.5, .bold, -0.3, 2.5, 14, 11)
+            case .denseHeadline:
+                (15, 14, .semibold, -0.15, 3, 13, 10)
+            case .standard, .longPrompt:
+                (21, 19, .bold, -0.4, 2.5, 14.5, 12)
+            }
+
+        return VStack(alignment: .leading, spacing: 0) {
+            headerRow
+                .layoutPriority(2)
+            Spacer(minLength: 10)
+            VStack(alignment: .leading, spacing: spacing) {
+                Text(styled(quotedTitle,
+                            font: Theme.body(titleSize, titleWeight),
+                            code: .system(size: codeSize, weight: titleWeight, design: .monospaced)))
+                    .kerning(tracking)
+                    .lineSpacing(titleLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let gist = card.item.gist {
+                    Text(styled(gist, font: Theme.body(gistSize, .regular), code: .system(size: gistSize - 1, design: .monospaced)))
+                        .foregroundStyle(ink.opacity(0.88))
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                sourceRow(ink: ink, showCopyIcon: card.item.isPrompt)
+            }
+            Spacer(minLength: 10)
+        }
+    }
+
+    /// Long prompt (> 180 chars): gist leads as the summary, full prompt sits in a
+    /// subtle inset surface (hugging its text when it fits, scrolling cleanly when an
+    /// even longer prompt overflows), and Copy becomes a clear pill button.
+    private func longPromptBody(ink: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            headerRow
+                .padding(.bottom, 14)
+                .layoutPriority(2)
+
+            if let gist = card.item.gist {
+                Text(styled(gist, font: Theme.body(15, .bold), code: .system(size: 14, weight: .bold, design: .monospaced)))
+                    .kerning(-0.3)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 12)
+                    .layoutPriority(2)
+            }
+
+            ViewThatFits(in: .vertical) {
+                // Fits completely: hugs the prompt tightly with no ScrollView, so
+                // trackpad swipes anywhere on the card page straight to the next card.
+                promptText(ink: ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(promptBoxBackground(ink: ink))
+
+                // Overflows the card height: fills the remaining space between gist
+                // and footer and scrolls vertically without ever clipping chrome.
+                overflowingPromptBox(ink: ink)
+            }
+            .layoutPriority(1)
+
+            Spacer(minLength: 12)
+
+            HStack(spacing: 6) {
+                attributionLinks(ink: ink)
+                Spacer(minLength: 8)
+                copyPill(ink: ink)
+            }
+            .layoutPriority(2)
+        }
+    }
+
+    private func promptText(ink: Color) -> some View {
+        Text(styled(quotedTitle,
+                    font: Theme.body(13, .medium),
+                    code: .system(size: 12, weight: .medium, design: .monospaced)))
+            .lineSpacing(3.5)
+            .foregroundStyle(ink.opacity(0.95))
+    }
+
+    private func promptBoxBackground(ink: Color) -> some View {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(ink.opacity(0.10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(ink.opacity(0.16), lineWidth: 1)
+            )
+    }
+
+    @ViewBuilder
+    private func overflowingPromptBox(ink: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        if isSnapshot {
+            // ImageRenderer draws nothing inside a ScrollView, so snapshot mode
+            // renders the top of the prompt inside a bounded GeometryReader with
+            // a soft bottom fade and scroll thumb so it never expands past the card.
+            ZStack(alignment: .topTrailing) {
+                GeometryReader { space in
+                    promptText(ink: ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 14)
+                        .padding(.trailing, 20)
+                        .padding(.vertical, 14)
+                        .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
+                        .clipped()
+                        .mask(
+                            VStack(spacing: 0) {
+                                Color.black
+                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: 36)
+                            }
+                        )
+                }
+                Capsule()
+                    .fill(ink.opacity(0.32))
+                    .frame(width: 3, height: 84)
+                    .padding(.top, 12)
+                    .padding(.trailing, 6)
+            }
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+            .background(promptBoxBackground(ink: ink))
+            .clipShape(shape)
+        } else {
+            ScrollView(.vertical) {
+                promptText(ink: ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.automatic)
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+            .background(promptBoxBackground(ink: ink))
+            .clipShape(shape)
+        }
+    }
+
+    private func attributionLinks(ink: Color) -> some View {
+        HStack(spacing: 4) {
+            Text("@\(card.item.handle)")
+            ForEach(Array(card.item.extras.enumerated()), id: \.offset) { _, extra in
+                Text("·")
+                Button { model.open(extra.url) } label: { Text("\(extra.label) ↗").underline() }
+                    .buttonStyle(.plain)
+            }
+        }
+        .font(Theme.body(11.5, .medium))
+        .foregroundStyle(ink.opacity(0.76))
+    }
+
+    private func sourceRow(ink: Color, showCopyIcon: Bool) -> some View {
+        HStack(spacing: 4) {
+            attributionLinks(ink: ink)
+            Spacer()
+            if showCopyIcon {
+                // A tick for 2 seconds once copied, as on the blog's Cards.
+                let copied = model.copiedPrompt == card.item.title
+                Button { model.copyPrompt(card.item.title) } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11.5, weight: copied ? .bold : .regular))
+                        .foregroundStyle(ink.opacity(0.85))
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(copied ? "Copied" : "Copy prompt")
+                .accessibilityLabel(copied ? "Copied" : "Copy prompt")
+            }
+        }
+        .padding(.top, 6)
+    }
+
+    private func copyPill(ink: Color) -> some View {
+        let copied = model.copiedPrompt == card.item.title
+        return Button { model.copyPrompt(card.item.title) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(copied ? "Copied" : "Copy prompt")
+                    .font(Theme.body(11.5, .semibold))
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background(Capsule().fill(ink.opacity(0.16)))
+            .overlay(Capsule().stroke(ink.opacity(0.24), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(copied ? "Copied" : "Copy prompt")
+        .accessibilityLabel(copied ? "Copied" : "Copy prompt")
     }
 
     /// A click opens the post. A drag moves the poster with the mouse, as on the
@@ -522,17 +738,25 @@ struct Poster: View {
     /// clicks first.
     private var pressOrDrag: some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($isGestureActive) { _, active, _ in active = true }
             .onChanged { value in
                 let dy = value.translation.height
-                if !isDragging, abs(dy) < 6, abs(value.translation.width) < 6 { return }
-                isDragging = true
+                if case .idle = drag {
+                    dragToken += 1
+                }
+                if case .dragging = drag {
+                    // Already dragging: keep following the pointer.
+                } else if abs(dy) < 6, abs(value.translation.width) < 6 {
+                    drag = .pressing
+                    return
+                }
                 // Past the first or last card there's nowhere to go: it gives a little, then stops.
                 let canMove = dy < 0 ? model.cardIndex < model.cards.count - 1 : model.cardIndex > 0
-                dragOffset = canMove ? dy : dy / 4
+                drag = .dragging(canMove ? dy : dy / 4)
             }
             .onEnded { value in
-                defer { isDragging = false }
-                guard isDragging else {
+                guard case .dragging(let offset) = drag else {
+                    drag = .idle
                     model.open(card.item.url)
                     return
                 }
@@ -540,9 +764,11 @@ struct Poster: View {
                 // A flick: over 0.4 points per millisecond, the way the drag went.
                 let flick = abs(value.velocity.height) > 400 && (value.velocity.height < 0) == (dy < 0)
                 let moved = (abs(dy) > Self.size.height / 6 || flick) && (dy < 0 ? model.nextCard() : model.previousCard())
-                // Moved: this poster fades out where it was let go. Otherwise it springs back.
-                if !moved {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragOffset = 0 }
+                if moved {
+                    // Moved: this poster fades out where it was let go.
+                    drag = .moved(offset)
+                } else {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { drag = .idle }
                 }
             }
     }

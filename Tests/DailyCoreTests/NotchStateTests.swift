@@ -1,0 +1,180 @@
+import Foundation
+import XCTest
+@testable import DailyCore
+
+final class NotchStateTests: XCTestCase {
+    private func makeFeed(dates: [String] = ["2026-11-29", "2026-11-28"], itemCounts: [Int]? = nil, earlier: Feed.DayLink? = nil) -> Feed {
+        let counts = itemCounts ?? Array(repeating: 3, count: dates.count)
+        let days = zip(dates, counts).map { date, count in
+            let items = (0..<count).map { index in
+                Feed.Item(
+                    kind: "story",
+                    title: "Story \(index + 1) on \(date)",
+                    gist: "Gist",
+                    handle: "author",
+                    url: URL(string: "https://example.com/\(date)/\(index)")!,
+                    extras: []
+                )
+            }
+            return Feed.Day(
+                date: date,
+                url: URL(string: "https://thecuriousengineer.dev/daily/\(date)/")!,
+                sections: [Feed.Section(heading: "Top story", shades: ["#2C47D8"], ink: "#FFFFFF", items: items)]
+            )
+        }
+        return Feed(version: 1, days: days, earlier: earlier)
+    }
+
+    func testEmptyStateIgnoresInteractionsUntilFeedArrives() {
+        var state = NotchState()
+        XCTAssertEqual(state.phase, .empty)
+        XCTAssertEqual(state.mode, .hidden)
+        XCTAssertEqual(state.hoverNotch(), [])
+        XCTAssertEqual(state.expand(), [])
+        XCTAssertEqual(state.collapse(), [])
+        XCTAssertEqual(state.phase, .empty)
+    }
+
+    func testNewDayPopsOnceAndStaysPeekingOnRepeatedPopIfDue() {
+        var state = NotchState()
+        let feed = makeFeed()
+
+        let effects = state.receive(feed, canPop: true)
+        XCTAssertEqual(state.phase, .peeking(awaitingPointerLeave: false))
+        XCTAssertEqual(state.mode, .peek)
+        XCTAssertEqual(state.lastPeekedDate, "2026-11-29")
+        XCTAssertEqual(effects, [.markPeeked("2026-11-29"), .startPeekTimer])
+
+        // Occlusion or refresh notifications while peeking shouldn't disturb it.
+        XCTAssertEqual(state.popIfDue(canPop: true), [])
+        XCTAssertEqual(state.phase, .peeking(awaitingPointerLeave: false))
+    }
+
+    func testDeferredPeekWaitsInUnreadPillUntilNotchCanPop() {
+        var state = NotchState()
+        let feed = makeFeed()
+
+        // Full-screen app active: hold back the pop, show unread pill instead.
+        XCTAssertEqual(state.receive(feed, canPop: false), [])
+        XCTAssertEqual(state.phase, .unreadPill(pendingPeek: true))
+        XCTAssertEqual(state.mode, .pill)
+        XCTAssertNil(state.lastPeekedDate)
+
+        // Leaving an unread pill keeps it visible.
+        XCTAssertEqual(state.leavePill(), [])
+        XCTAssertEqual(state.phase, .unreadPill(pendingPeek: true))
+
+        // Back on a normal space: the deferred pop now fires once.
+        let effects = state.popIfDue(canPop: true)
+        XCTAssertEqual(state.phase, .peeking(awaitingPointerLeave: false))
+        XCTAssertEqual(effects, [.markPeeked("2026-11-29"), .startPeekTimer])
+    }
+
+    func testPeekTimerCollapsesOrWaitsForPointerToLeave() {
+        var state = NotchState()
+        _ = state.receive(makeFeed(), canPop: true)
+
+        // Leaving the peek before the timer expires does nothing.
+        XCTAssertEqual(state.leavePeek(), [])
+        XCTAssertEqual(state.phase, .peeking(awaitingPointerLeave: false))
+
+        // Timer expires while pointer is over the panel: wait for pointer leave.
+        XCTAssertEqual(state.peekTimerFired(isPointerOverPanel: true), [])
+        XCTAssertEqual(state.phase, .peeking(awaitingPointerLeave: true))
+
+        // Pointer leaves: collapses immediately to the sticky unread pill.
+        let effects = state.leavePeek()
+        XCTAssertEqual(state.phase, .unreadPill(pendingPeek: false))
+        XCTAssertEqual(state.mode, .pill)
+        XCTAssertEqual(effects, [.cancelPeekTimer])
+    }
+
+    func testPeekTimerCollapsesImmediatelyWhenPointerIsAway() {
+        var state = NotchState()
+        _ = state.receive(makeFeed(), canPop: true)
+
+        let effects = state.peekTimerFired(isPointerOverPanel: false)
+        XCTAssertEqual(state.phase, .unreadPill(pendingPeek: false))
+        XCTAssertEqual(effects, [.cancelPeekTimer])
+    }
+
+    func testHoveredReadPillSurvivesBackgroundRefreshAndHidesOnLeave() {
+        var state = NotchState(lastSeenDate: "2026-11-29", lastPeekedDate: "2026-11-29")
+        let feed = makeFeed()
+        XCTAssertEqual(state.receive(feed, canPop: true), [])
+        XCTAssertEqual(state.phase, .hidden)
+
+        // Hover reveals the pill.
+        XCTAssertEqual(state.hoverNotch(), [])
+        XCTAssertEqual(state.phase, .hoveredPill)
+        XCTAssertEqual(state.mode, .pill)
+
+        // A 30-minute refresh or space switch must not hide the pill under a resting pointer.
+        XCTAssertEqual(state.popIfDue(canPop: true), [])
+        XCTAssertEqual(state.receive(feed, canPop: true), [])
+        XCTAssertEqual(state.phase, .hoveredPill)
+
+        // Moving off hides it.
+        XCTAssertEqual(state.leavePill(), [])
+        XCTAssertEqual(state.phase, .hidden)
+    }
+
+    func testExpandMarksReadCancelsPeekAndReopensOnToday() {
+        var state = NotchState()
+        _ = state.receive(makeFeed(), canPop: true)
+
+        let effects = state.expand()
+        XCTAssertEqual(state.phase, .expanded)
+        XCTAssertEqual(state.lastSeenDate, "2026-11-29")
+        XCTAssertEqual(effects, [.markRead("2026-11-29"), .cancelPeekTimer])
+
+        // Page back to yesterday, collapse, then reopen: starts on today again.
+        _ = state.showOlderDay()
+        XCTAssertEqual(state.dayIndex, 1)
+        XCTAssertEqual(state.collapse(), [])
+        XCTAssertEqual(state.phase, .hidden)
+        XCTAssertEqual(state.expand(), [])
+        XCTAssertEqual(state.dayIndex, 0)
+    }
+
+    func testSameDayFeedUpdateWithFewerCardsClampsCardIndex() {
+        var state = NotchState(lastSeenDate: "2026-11-29", lastPeekedDate: "2026-11-29")
+        _ = state.receive(makeFeed(dates: ["2026-11-29"], itemCounts: [5]), canPop: true)
+        _ = state.expand()
+        XCTAssertTrue(state.moveCard(by: 1))
+        XCTAssertTrue(state.moveCard(by: 1))
+        XCTAssertTrue(state.moveCard(by: 1))
+        XCTAssertEqual(state.cardIndex, 3)
+
+        // Same day republished with only 2 items: cardIndex clamps to last valid card.
+        _ = state.receive(makeFeed(dates: ["2026-11-29"], itemCounts: [2]), canPop: true)
+        XCTAssertEqual(state.phase, .expanded)
+        XCTAssertEqual(state.cardIndex, 1)
+    }
+
+    func testNewDayWhileExpandedDoesNotInterruptAndLeavesUnreadPillOnCollapse() {
+        var state = NotchState(lastSeenDate: "2026-11-29", lastPeekedDate: "2026-11-29")
+        _ = state.receive(makeFeed(dates: ["2026-11-29"]), canPop: true)
+        _ = state.expand()
+
+        let effects = state.receive(makeFeed(dates: ["2026-11-30", "2026-11-29"]), canPop: true)
+        XCTAssertEqual(state.phase, .expanded)
+        XCTAssertEqual(effects, [])
+        XCTAssertEqual(state.dayIndex, 0)
+        XCTAssertEqual(state.cardIndex, 0)
+
+        XCTAssertEqual(state.collapse(), [])
+        XCTAssertEqual(state.phase, .unreadPill(pendingPeek: true))
+    }
+
+    func testShowOlderDayPastLastDayOpensBlogAndHides() {
+        let earlier = Feed.DayLink(date: "2026-11-27", url: URL(string: "https://thecuriousengineer.dev/daily/2026-11-27/")!)
+        var state = NotchState(lastSeenDate: "2026-11-29", lastPeekedDate: "2026-11-29")
+        _ = state.receive(makeFeed(dates: ["2026-11-29"], earlier: earlier), canPop: true)
+        _ = state.expand()
+
+        let effects = state.showOlderDay()
+        XCTAssertEqual(effects, [.openURL(earlier.url)])
+        XCTAssertEqual(state.phase, .hidden)
+    }
+}

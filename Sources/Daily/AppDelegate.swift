@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: NotchModel!
     private var controller: NotchController!
     private var timer: Timer?
-    private var refreshTask: Task<Void, Never>?
+    private var scheduledRefresh: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -53,11 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refresh(after seconds: Double) {
-        // Wake, screen wake and session unlock often fire together; keep one pending refresh.
-        refreshTask?.cancel()
-        refreshTask = Task { [model] in
+        // Coalesce bursts (e.g. wake + screen wake + session active) into one check.
+        scheduledRefresh?.cancel()
+        scheduledRefresh = Task { [weak self, model] in
             if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
             guard !Task.isCancelled else { return }
+            self?.scheduledRefresh = nil
             await model?.refresh()
         }
     }
