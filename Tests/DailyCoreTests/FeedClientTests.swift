@@ -78,6 +78,19 @@ final class FeedClientTests: XCTestCase {
         XCTAssertEqual(client.cached()?.latest.date, "2026-11-29")
     }
 
+    func testCorruptCacheOmitsETagAndRecoversWithFreshFetch() async throws {
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data("not valid json".utf8).write(to: cache.appendingPathComponent("latest.json"))
+        preferences.etag = "\"stale\""
+
+        StubProtocol.responses = [(200, ["ETag": "\"fresh\""], try fixture())]
+        let result = try await client.fetch()
+        XCTAssertTrue(result.changed)
+        XCTAssertNil(StubProtocol.requests[0].value(forHTTPHeaderField: "If-None-Match"))
+        XCTAssertEqual(preferences.etag, "\"fresh\"")
+        XCTAssertEqual(client.cached()?.latest.date, "2026-11-29")
+    }
+
     func testReadsAFileURLDirectly() async throws {
         let file = cache.appendingPathComponent("feed.json")
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)

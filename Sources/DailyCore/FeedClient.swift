@@ -38,22 +38,28 @@ public final class FeedClient: @unchecked Sendable {
             return Result(feed: try Feed.decode(data), changed: true)
         }
 
+        let cachedFeed = cached()
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        if let etag = preferences.etag, FileManager.default.fileExists(atPath: cacheFile.path) {
+        if let etag = preferences.etag, cachedFeed != nil {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
 
-        if status == 304, let feed = cached() {
-            return Result(feed: feed, changed: false)
+        if status == 304, let cachedFeed {
+            return Result(feed: cachedFeed, changed: false)
         }
         guard status == 200 else { throw FetchError.http(status) }
 
         let feed = try Feed.decode(data)
-        try? FileManager.default.createDirectory(at: cacheFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: cacheFile, options: .atomic)
-        preferences.etag = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag")
+        do {
+            try FileManager.default.createDirectory(at: cacheFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: cacheFile, options: .atomic)
+            preferences.etag = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "ETag")
+        } catch {
+            // Don't store an ETag for a copy we couldn't cache on disk.
+            preferences.etag = nil
+        }
         return Result(feed: feed, changed: true)
     }
 }

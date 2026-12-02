@@ -65,7 +65,9 @@ final class DebugHooks {
             MainActor.assumeIsolated { self?.run(command) }
         }
 
-        Publishers.CombineLatest4(model.$mode, model.$viewMode, model.$dayIndex, model.$cardIndex)
+        Publishers.CombineLatest(model.$state, model.$viewMode)
+            .map { state, view in (state.mode, view, state.dayIndex, state.cardIndex) }
+            .removeDuplicates { $0 == $1 }
             .dropFirst()
             .debounce(for: .milliseconds(700), scheduler: RunLoop.main)
             .sink { [weak self] mode, view, day, card in self?.capture("\(mode)-\(view)-day\(day)-card\(card)") }
