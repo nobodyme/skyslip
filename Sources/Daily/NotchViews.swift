@@ -439,10 +439,26 @@ struct Poster: View {
     @ObservedObject var model: NotchModel
     let card: Card
     @Environment(\.isSnapshot) private var isSnapshot
-    /// How far the poster follows a mouse drag, in points (down is positive).
-    @State private var dragOffset: CGFloat = 0
-    /// Once a press moves 6 points it's a drag, and never opens the post.
-    @State private var isDragging = false
+    private enum DragState: Equatable {
+        case idle
+        /// Pressed down, still within the 6pt click slop.
+        case pressing
+        /// Actively dragging; value is the vertical offset in points (down is positive).
+        case dragging(CGFloat)
+        /// Released past the move threshold; holds its offset while this poster fades out.
+        case moved(CGFloat)
+
+        var offset: CGFloat {
+            switch self {
+            case .idle, .pressing: 0
+            case .dragging(let y), .moved(let y): y
+            }
+        }
+    }
+
+    @State private var drag: DragState = .idle
+    @State private var dragToken = 0
+    @GestureState private var isGestureActive = false
 
     var body: some View {
         let ink = Color(hex: card.section.ink)
@@ -473,8 +489,25 @@ struct Poster: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.dark(card.shade)))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
-        .offset(y: dragOffset)
+        .offset(y: drag.offset)
         .gesture(pressOrDrag)
+        .onChange(of: isGestureActive) { _, active in
+            guard !active else { return }
+            let token = dragToken
+            // Defer one turn so a normal `.onEnded` finishes first; if the gesture
+            // was cancelled without `.onEnded`, spring back to idle.
+            DispatchQueue.main.async {
+                guard dragToken == token else { return }
+                switch drag {
+                case .dragging:
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { drag = .idle }
+                case .pressing:
+                    drag = .idle
+                case .idle, .moved:
+                    break
+                }
+            }
+        }
     }
 
     private var quotedTitle: String {
@@ -701,17 +734,25 @@ struct Poster: View {
     /// clicks first.
     private var pressOrDrag: some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($isGestureActive) { _, active, _ in active = true }
             .onChanged { value in
                 let dy = value.translation.height
-                if !isDragging, abs(dy) < 6, abs(value.translation.width) < 6 { return }
-                isDragging = true
+                if case .idle = drag {
+                    dragToken += 1
+                }
+                if case .dragging = drag {
+                    // Already dragging: keep following the pointer.
+                } else if abs(dy) < 6, abs(value.translation.width) < 6 {
+                    drag = .pressing
+                    return
+                }
                 // Past the first or last card there's nowhere to go: it gives a little, then stops.
                 let canMove = dy < 0 ? model.cardIndex < model.cards.count - 1 : model.cardIndex > 0
-                dragOffset = canMove ? dy : dy / 4
+                drag = .dragging(canMove ? dy : dy / 4)
             }
             .onEnded { value in
-                defer { isDragging = false }
-                guard isDragging else {
+                guard case .dragging(let offset) = drag else {
+                    drag = .idle
                     model.open(card.item.url)
                     return
                 }
@@ -719,9 +760,11 @@ struct Poster: View {
                 // A flick: over 0.4 points per millisecond, the way the drag went.
                 let flick = abs(value.velocity.height) > 400 && (value.velocity.height < 0) == (dy < 0)
                 let moved = (abs(dy) > Self.size.height / 6 || flick) && (dy < 0 ? model.nextCard() : model.previousCard())
-                // Moved: this poster fades out where it was let go. Otherwise it springs back.
-                if !moved {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragOffset = 0 }
+                if moved {
+                    // Moved: this poster fades out where it was let go.
+                    drag = .moved(offset)
+                } else {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { drag = .idle }
                 }
             }
     }
