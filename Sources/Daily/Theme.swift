@@ -11,6 +11,7 @@ enum Theme {
     static let segmentBackground = Color(hex: "#0D1117")
     static let segmentOn = Color(hex: "#21262D")
     static let unreadDot = Color(hex: "#F06A24")
+    static let copiedGreen = Color(hex: "#3FB950")
 
     /// The blog's headings are `"Inter UI", sans-serif`, and it doesn't ship the
     /// font, so a Mac without Inter UI shows the browser's sans-serif: Helvetica.

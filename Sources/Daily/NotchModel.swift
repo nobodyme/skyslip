@@ -200,26 +200,8 @@ final class NotchModel: ObservableObject {
         }
     }
 
-    /// List's Copy prompt is a link in the item's paragraph, so it carries the
-    /// prompt in a URL of its own that `follow(_:)` copies instead of opening.
-    static func copyURL(for prompt: String) -> URL {
-        var components = URLComponents()
-        components.scheme = copyScheme
-        components.host = "copy"
-        components.queryItems = [URLQueryItem(name: "prompt", value: prompt)]
-        return components.url!
-    }
-
-    private static let copyScheme = "daily-prompt"
-
-    /// A link in the panel: a prompt's Copy link copies it, anything else opens.
+    /// A link in the panel: opens the URL and hides the panel.
     func follow(_ url: URL) {
-        if url.scheme == Self.copyScheme {
-            if let prompt = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "prompt" })?.value {
-                copyPrompt(prompt)
-            }
-            return
-        }
         open(url)
     }
 
