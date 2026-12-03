@@ -32,11 +32,25 @@ public struct ScrollPager: Sendable {
     /// The pause between wheel moves, in seconds.
     public static let wheelPause: TimeInterval = 0.3
 
-    private var distance: Double = 0
-    private var movedThisSwipe = false
+    private enum SwipeState: Equatable, Sendable {
+        /// No active trackpad swipe.
+        case idle
+        /// Accumulating movement (or coasting from a quick flick) before the threshold.
+        case tracking(distance: Double)
+        /// This swipe already moved a card; ignore remaining movement and momentum.
+        case moved
+    }
+
+    private var swipe: SwipeState = .idle
     private var lastWheelMove: TimeInterval = -.infinity
 
     public init() {}
+
+    /// Clears any in-progress swipe or wheel cooldown (e.g. when leaving Cards).
+    public mutating func reset() {
+        swipe = .idle
+        lastWheelMove = -.infinity
+    }
 
     /// `deltaY` is the scroll's vertical movement: negative scrolls the content
     /// up, which brings the next card. `time` is when it arrived, in seconds (any steady clock).
@@ -47,15 +61,17 @@ public struct ScrollPager: Sendable {
             lastWheelMove = time
             return deltaY < 0 ? .next : .previous
         case .began:
-            distance = 0
-            movedThisSwipe = false
+            swipe = .tracking(distance: 0)
         case .changed, .ended, .momentum:
             break
         }
-        guard !movedThisSwipe else { return nil }
-        distance += deltaY
-        guard abs(distance) > Self.swipeDistance else { return nil }
-        movedThisSwipe = true
+        guard case .tracking(let accumulated) = swipe else { return nil }
+        let distance = accumulated + deltaY
+        guard abs(distance) > Self.swipeDistance else {
+            swipe = .tracking(distance: distance)
+            return nil
+        }
+        swipe = .moved
         return distance < 0 ? .next : .previous
     }
 }

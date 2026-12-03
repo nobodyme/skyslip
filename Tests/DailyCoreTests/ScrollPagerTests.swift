@@ -53,4 +53,17 @@ final class ScrollPagerTests: XCTestCase {
         XCTAssertEqual(pager.handle(phase: .wheel, deltaY: 1, time: 0.35), .previous)
         XCTAssertNil(pager.handle(phase: .wheel, deltaY: 0, time: 1))
     }
+
+    func testResetClearsInProgressSwipeAndIgnoresStrayMomentum() {
+        var pager = ScrollPager()
+        XCTAssertNil(pager.handle(phase: .began, deltaY: -20, time: 0))
+        pager.reset()
+        // Residual momentum after leaving Cards or switching days must not flip a card.
+        XCTAssertNil(pager.handle(phase: .changed, deltaY: -40, time: 0.01))
+        XCTAssertNil(pager.handle(phase: .momentum, deltaY: -60, time: 0.02))
+        // Wheel cooldown is also cleared by reset.
+        XCTAssertEqual(pager.handle(phase: .wheel, deltaY: -1, time: 0.03), .next)
+        pager.reset()
+        XCTAssertEqual(pager.handle(phase: .wheel, deltaY: -1, time: 0.04), .next)
+    }
 }
