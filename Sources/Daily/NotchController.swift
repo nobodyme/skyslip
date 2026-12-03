@@ -42,6 +42,10 @@ final class NotchController {
     private var monitors: [Any] = []
     private var cancellables: Set<AnyCancellable> = []
     private var scrollPager = ScrollPager()
+    private enum InnerScrollState { case inactive, deciding, active, paging }
+    private var innerScrollState: InnerScrollState = .inactive
+    private var shrinkWork: DispatchWorkItem?
+    private var rebuildWork: DispatchWorkItem?
     private var debugHooks: DebugHooks?
 
     init(model: NotchModel) {
@@ -50,18 +54,30 @@ final class NotchController {
         hosting.sizingOptions = []
         panel.contentView = hosting
         model.canPop = { [weak panel] in panel?.isOnActiveSpace ?? false }
-        model.isPointerOverPanel = { [weak panel] in
+        model.isPointerOverPanel = { [weak self] in
+            guard let self else { return false }
             // A few points of slack: the pointer can rest on the screen's very top edge.
-            panel?.frame.insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation) ?? false
+            return self.frame(for: self.model.mode).insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
         }
 
         reposition()
         panel.orderFrontRegardless()
 
-        model.$mode
+        model.$state
+            .map(\.mode)
             .removeDuplicates()
             .sink { [weak self] mode in self?.apply(mode) }
             .store(in: &cancellables)
+        Publishers.CombineLatest(
+            model.$state.map(\.dayIndex).removeDuplicates(),
+            model.$viewMode.removeDuplicates()
+        )
+        .dropFirst()
+        .sink { [weak self] _, _ in
+            self?.scrollPager.reset()
+            self?.innerScrollState = .inactive
+        }
+        .store(in: &cancellables)
         installMonitors()
         debugHooks = DebugHooks.installIfEnabled(model: model, panel: panel)
 
@@ -82,6 +98,8 @@ final class NotchController {
 
     /// Moves to the notched screen (or the main one) and fits the current mode.
     func reposition() {
+        shrinkWork?.cancel()
+        shrinkWork = nil
         screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens.first
         guard let screen else { return }
         model.geometry = NotchGeometry.of(screen)
@@ -96,25 +114,40 @@ final class NotchController {
 
     private func apply(_ mode: NotchModel.Mode) {
         if debugHooks != nil { DebugHooks.log("apply \(mode) visible=\(panel.occlusionState.contains(.visible))") }
+        shrinkWork?.cancel()
+        shrinkWork = nil
+        rebuildWork?.cancel()
+        rebuildWork = nil
+        if mode != .expanded {
+            scrollPager.reset()
+            innerScrollState = .inactive
+        }
+
         let target = frame(for: mode)
         if target.width >= panel.frame.width || target.height >= panel.frame.height {
             // Growing: make room first, then SwiftUI animates the shape into it.
             panel.setFrame(target, display: true)
         } else {
             // Shrinking: let the shape animate in, then fit the panel to it.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            let work = DispatchWorkItem { [weak self] in
                 guard let self, self.model.mode == mode else { return }
-                self.panel.setFrame(target, display: true)
+                self.shrinkWork = nil
+                self.panel.setFrame(self.frame(for: mode), display: true)
             }
+            shrinkWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
         }
         // Safeguard: SwiftUI's animation clock doesn't always run for this panel
         // (just after it appears, or right after it becomes visible), and a stalled
         // animation stays on its first frame. Once the animation should be done,
         // rebuild the views at the final state. If it ran normally, nothing changes.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        let rebuild = DispatchWorkItem { [weak self] in
             guard let self, self.model.mode == mode else { return }
+            self.rebuildWork = nil
             self.model.renderToken += 1
         }
+        rebuildWork = rebuild
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: rebuild)
         // Hidden, it's only the notch: let clicks fall through to the menu bar.
         panel.ignoresMouseEvents = mode == .hidden
         if mode == .expanded {
@@ -167,7 +200,9 @@ final class NotchController {
             if zone.insetBy(dx: -4, dy: -2).contains(point) { model.hoverNotch() }
         case .pill:
             if !frame(for: .pill).insetBy(dx: -8, dy: -8).contains(point) { model.leavePill() }
-        case .peek, .expanded:
+        case .peek:
+            if !frame(for: .peek).insetBy(dx: -4, dy: -4).contains(point) { model.leavePeek() }
+        case .expanded:
             break
         }
     }
@@ -191,12 +226,100 @@ final class NotchController {
             return event
         }
         guard event.type == .scrollWheel, model.viewMode == .cards else { return event }
-        switch scrollPager.handle(phase: Self.scrollPhase(of: event), deltaY: event.scrollingDeltaY, time: ProcessInfo.processInfo.systemUptime) {
+        let phase = Self.scrollPhase(of: event)
+        if shouldLetInnerScrollHandle(event, phase: phase) {
+            return event
+        }
+        switch scrollPager.handle(phase: phase, deltaY: event.scrollingDeltaY, time: ProcessInfo.processInfo.systemUptime) {
         case .next: model.nextCard()
         case .previous: model.previousCard()
         case nil: break
         }
         return nil
+    }
+
+    /// Lets a scrollable overflowing prompt box handle scroll gestures under the
+    /// pointer instead of paging to another card. A gesture that starts scrolling
+    /// the prompt keeps its momentum inside the box; once at the top or bottom edge,
+    /// the next fresh swipe chains straight to card paging.
+    private func shouldLetInnerScrollHandle(_ event: NSEvent, phase: ScrollPager.Phase) -> Bool {
+        let deltaY = Double(event.scrollingDeltaY)
+        switch phase {
+        case .wheel:
+            innerScrollState = .inactive
+            guard let sv = innerScrollView(for: event) else { return false }
+            return canInnerScroll(sv, deltaY: deltaY)
+        case .began:
+            guard let sv = innerScrollView(for: event), isOverflowing(sv) else {
+                innerScrollState = .paging
+                return false
+            }
+            if deltaY == 0 {
+                innerScrollState = .deciding
+                return true
+            }
+            if canInnerScroll(sv, deltaY: deltaY) {
+                innerScrollState = .active
+                return true
+            }
+            innerScrollState = .paging
+            return false
+        case .changed:
+            switch innerScrollState {
+            case .deciding:
+                guard deltaY != 0 else { return true }
+                if let sv = innerScrollView(for: event), canInnerScroll(sv, deltaY: deltaY) {
+                    innerScrollState = .active
+                    return true
+                }
+                innerScrollState = .paging
+                _ = scrollPager.handle(phase: .began, deltaY: 0, time: ProcessInfo.processInfo.systemUptime)
+                return false
+            case .active:
+                return true
+            case .paging, .inactive:
+                return false
+            }
+        case .ended, .momentum:
+            let keepInner = innerScrollState == .active || innerScrollState == .deciding
+            if phase == .momentum, event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
+                innerScrollState = .inactive
+            }
+            return keepInner
+        }
+    }
+
+    private func innerScrollView(for event: NSEvent) -> NSScrollView? {
+        guard let root = panel.contentView else { return nil }
+        let point = event.window === panel
+            ? event.locationInWindow
+            : panel.convertPoint(fromScreen: NSEvent.mouseLocation)
+        var view = root.hitTest(point)
+        while let current = view {
+            if let scrollView = current as? NSScrollView { return scrollView }
+            view = current.superview
+        }
+        return nil
+    }
+
+    private func isOverflowing(_ scrollView: NSScrollView) -> Bool {
+        guard let document = scrollView.documentView else { return false }
+        let visible = scrollView.contentView.documentVisibleRect
+        return document.bounds.height > visible.height + InnerScrollHandoff.edgeTolerance
+    }
+
+    private func canInnerScroll(_ scrollView: NSScrollView, deltaY: Double) -> Bool {
+        guard let document = scrollView.documentView else { return false }
+        let visible = scrollView.contentView.documentVisibleRect
+        let doc = document.bounds
+        return InnerScrollHandoff.canScroll(
+            visibleMinY: visible.minY,
+            visibleMaxY: visible.maxY,
+            documentMinY: doc.minY,
+            documentMaxY: doc.maxY,
+            isFlipped: document.isFlipped,
+            deltaY: deltaY
+        )
     }
 
     /// Where a scroll event sits in its swipe. A mouse wheel's events have no phase.
