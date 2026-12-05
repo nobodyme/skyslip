@@ -314,14 +314,24 @@ struct DailyList: View {
     }
 }
 
-/// One item as a paragraph: a dot in its section colour, the headline, its gist
-/// and who posted it, then any other links. The whole item opens the X post.
+/// One item in List: stories are bulleted paragraphs, while prompts use a
+/// contained Prompt Block (gist + @author lead as the bullet, full prompt inside
+/// a bordered surface with the Copy prompt pill inline on 1-line prompts and
+/// bottom-right on longer prompts).
 struct ItemRow: View {
     @ObservedObject var model: NotchModel
     let item: Feed.Item
     let colour: String
 
     var body: some View {
+        if item.isPrompt {
+            promptBlock
+        } else {
+            storyRow
+        }
+    }
+
+    private var storyRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Circle()
                 .fill(Theme.dark(colour))
@@ -336,8 +346,104 @@ struct ItemRow: View {
         .onTapGesture { model.open(item.url) }
     }
 
+    private var promptBlock: some View {
+        let isInline = CardLayout.isInlineListPrompt(item)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Circle()
+                    .fill(Theme.dark(colour))
+                    .frame(width: 6, height: 6)
+                    .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
+                Text(promptGistHeader)
+                    .tint(Theme.muted)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Group {
+                if isInline {
+                    HStack(alignment: .center, spacing: 12) {
+                        promptCopyText
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.open(item.url) }
+                        listCopyPill
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        promptCopyText
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.open(item.url) }
+                        HStack {
+                            Spacer(minLength: 8)
+                            listCopyPill
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.segmentBackground))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 1))
+            .padding(.leading, 16)
+        }
+    }
+
+    private var promptGistHeader: AttributedString {
+        var text = styled(item.gist ?? "", font: Theme.body(13.5, .medium), code: .system(size: 12.5, design: .monospaced))
+        text.foregroundColor = Theme.headline
+        var source = AttributedString(text.characters.isEmpty ? "@\(item.handle) ↗" : "  @\(item.handle) ↗")
+        source.font = Theme.body(12)
+        source.foregroundColor = Theme.muted
+        source.link = item.url
+        text += source
+        for extra in item.extras {
+            var separator = AttributedString(" · ")
+            separator.font = Theme.body(12)
+            separator.foregroundColor = Theme.muted
+            var link = AttributedString("\(extra.label) ↗")
+            link.font = Theme.body(12)
+            link.link = extra.url
+            text += separator + link
+        }
+        return text
+    }
+
+    private var promptCopyText: some View {
+        Text(styled("“\(item.title)”",
+                    font: Theme.body(13.5, .regular),
+                    code: .system(size: 12.5, design: .monospaced)))
+            .foregroundStyle(Theme.gist)
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var listCopyPill: some View {
+        let copied = model.copiedPrompt == item.title
+        return Button { model.copyPrompt(item.title) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(copied ? "Copied" : "Copy prompt")
+                    .font(Theme.body(11.5, .semibold))
+            }
+            .foregroundStyle(copied ? Theme.copiedGreen : Theme.headline)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Capsule().fill(copied ? Theme.copiedGreen.opacity(0.14) : Theme.segmentOn))
+            .overlay(Capsule().stroke(copied ? Theme.copiedGreen.opacity(0.45) : Theme.border, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(copied ? "Copied" : "Copy prompt")
+        .accessibilityLabel(copied ? "Copied" : "Copy prompt")
+    }
+
     private var paragraph: AttributedString {
-        var text = styled(item.isPrompt ? "“\(item.title)”" : item.title, font: Theme.heading(14, .semibold), code: .system(size: 13, weight: .bold, design: .monospaced))
+        var text = styled(item.title, font: Theme.heading(14, .semibold), code: .system(size: 13, weight: .bold, design: .monospaced))
         text.foregroundColor = Theme.headline
         if let gist = item.gist {
             var run = styled(" " + gist, font: Theme.body(14), code: .system(size: 13, design: .monospaced))
@@ -356,16 +462,6 @@ struct ItemRow: View {
             link.font = Theme.body(12)
             link.link = extra.url
             text += separator + link
-        }
-        if item.isPrompt {
-            // "Copy prompt", as on the blog's List; it says "Copied" for 2 seconds.
-            var separator = AttributedString(" · ")
-            separator.font = Theme.body(12)
-            separator.foregroundColor = Theme.muted
-            var copy = AttributedString(model.copiedPrompt == item.title ? "✓ Copied" : "Copy prompt")
-            copy.font = Theme.body(12)
-            copy.link = NotchModel.copyURL(for: item.title)
-            text += separator + copy
         }
         return text
     }
