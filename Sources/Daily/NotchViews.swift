@@ -359,14 +359,14 @@ struct ItemRow: View {
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .contentShape(Rectangle())
+            .onTapGesture { model.open(item.url) }
 
             Group {
                 if isInline {
                     HStack(alignment: .center, spacing: 12) {
                         promptCopyText
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.open(item.url) }
                         listCopyPill
                     }
                     .padding(.horizontal, 14)
@@ -375,8 +375,6 @@ struct ItemRow: View {
                     VStack(alignment: .leading, spacing: 10) {
                         promptCopyText
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.open(item.url) }
                         HStack {
                             Spacer(minLength: 8)
                             listCopyPill
@@ -398,7 +396,6 @@ struct ItemRow: View {
         var source = AttributedString(text.characters.isEmpty ? "@\(item.handle) ↗" : "  @\(item.handle) ↗")
         source.font = Theme.body(12)
         source.foregroundColor = Theme.muted
-        source.link = item.url
         text += source
         for extra in item.extras {
             var separator = AttributedString(" · ")
@@ -554,6 +551,7 @@ struct Poster: View {
 
     @State private var drag: DragState = .idle
     @State private var dragToken = 0
+    @State private var promptBoxFrame: CGRect = .zero
     @GestureState private var isGestureActive = false
 
     var body: some View {
@@ -585,6 +583,8 @@ struct Poster: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.dark(card.shade)))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
+        .coordinateSpace(name: "poster")
+        .onPreferenceChange(PromptBoxFrameKey.self) { promptBoxFrame = $0 }
         .offset(y: drag.offset)
         .gesture(pressOrDrag)
         .onChange(of: isGestureActive) { _, active in
@@ -690,6 +690,11 @@ struct Poster: View {
                 // and footer and scrolls vertically without ever clipping chrome.
                 overflowingPromptBox(ink: ink)
             }
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: PromptBoxFrameKey.self, value: proxy.frame(in: .named("poster")))
+                }
+            )
             .layoutPriority(1)
 
             Spacer(minLength: 12)
@@ -849,7 +854,9 @@ struct Poster: View {
             .onEnded { value in
                 guard case .dragging(let offset) = drag else {
                     drag = .idle
-                    model.open(card.item.url)
+                    if !promptBoxFrame.contains(value.startLocation) {
+                        model.open(card.item.url)
+                    }
                     return
                 }
                 let dy = value.translation.height
@@ -863,5 +870,13 @@ struct Poster: View {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { drag = .idle }
                 }
             }
+    }
+}
+
+private struct PromptBoxFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
     }
 }
