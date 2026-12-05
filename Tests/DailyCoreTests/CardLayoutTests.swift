@@ -26,6 +26,13 @@ final class CardLayoutTests: XCTestCase {
         XCTAssertEqual(CardLayout.of(try item(kind: "prompt", title: String(repeating: "a", count: 666))), .longPrompt)
     }
 
+    func testInlineListPromptThreshold() throws {
+        XCTAssertTrue(CardLayout.isInlineListPrompt(try item(kind: "prompt", title: "be empirical")))
+        XCTAssertTrue(CardLayout.isInlineListPrompt(try item(kind: "prompt", title: String(repeating: "a", count: 90))))
+        XCTAssertFalse(CardLayout.isInlineListPrompt(try item(kind: "prompt", title: String(repeating: "a", count: 91))))
+        XCTAssertFalse(CardLayout.isInlineListPrompt(try item(kind: "story", title: "short story")))
+    }
+
     func testStoryHeadlineTiers() throws {
         XCTAssertEqual(CardLayout.of(try item(kind: "story", title: "OpenAI announced GPT-6.2 Cyber.")), .standard)
         XCTAssertEqual(CardLayout.of(try item(kind: "story", title: String(repeating: "a", count: 181))), .compactHeadline)

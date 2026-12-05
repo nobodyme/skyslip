@@ -19,6 +19,15 @@ public enum CardLayout: Equatable, Sendable {
     public static let longThreshold = 180
     /// Character threshold above which a non-prompt story headline switches to dense mode.
     public static let denseHeadlineThreshold = 300
+    /// Character threshold at or below which a prompt in List view sits on one
+    /// horizontal row with the Copy prompt pill on the right.
+    public static let inlineListPromptThreshold = 90
+
+    /// True when a List prompt is short enough to keep its Copy prompt pill on the
+    /// same row instead of dropping it to the bottom-right below multi-line text.
+    public static func isInlineListPrompt(_ item: Feed.Item) -> Bool {
+        item.isPrompt && item.title.count <= inlineListPromptThreshold
+    }
 
     public static func of(_ item: Feed.Item) -> CardLayout {
         let length = item.title.count
