@@ -37,6 +37,12 @@ public struct RGB: Equatable, Sendable {
 
     /// The share kept in dark mode (`--daily-fm` in the blog's index.css).
     public static let darkModeMix = 0.86
+
+    /// WCAG relative luminance: 0 for black, 1 for white.
+    public var luminance: Double {
+        func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
 }
 
 /// OKLab, for mixing colours the way CSS `color-mix(in oklab, …)` does.

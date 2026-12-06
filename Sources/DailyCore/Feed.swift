@@ -53,6 +53,10 @@ public struct Feed: Codable, Equatable, Sendable {
         public var shades: [String]
         /// The text colour that reads on every shade.
         public var ink: String
+        /// Dark text on a light colour (Builders' orange, Product launches' yellow).
+        /// Its posters aren't darkened and its text isn't faded, as either would take
+        /// dark text below 4.5:1, as on the blog.
+        public var hasDarkInk: Bool { RGB(hex: ink).luminance < 0.5 }
         public var items: [Item]
         public var id: String { heading }
         public var isPrompts: Bool { items.allSatisfy(\.isPrompt) && !items.isEmpty }
@@ -134,5 +138,11 @@ public struct Card: Identifiable, Equatable, Sendable {
     public var shade: String {
         guard !section.shades.isEmpty else { return "#000000" }
         return section.shades[indexInSection % section.shades.count]
+    }
+    /// The poster's colour: the shade darkened as in the blog's dark mode, except
+    /// under dark text, where darkening would leave the text hard to read.
+    public var poster: RGB {
+        let colour = RGB(hex: shade)
+        return section.hasDarkInk ? colour : colour.mixedWithBlack(keeping: RGB.darkModeMix)
     }
 }
