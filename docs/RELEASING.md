@@ -74,7 +74,7 @@ Installed copies update themselves with [Sparkle](https://sparkle-project.org). 
 https://github.com/nobodyme/skyslip/releases/latest/download/appcast.xml
 ```
 
-GitHub always serves that link from the newest release, so each release only lists itself. The appcast gives the new version, its build number (Sparkle compares `CFBundleVersion`, the workflow's run number) and the zip's URL and EdDSA signature. The app downloads the zip, refuses it unless the signature matches `SUPublicEDKey` in `Support/Info.plist`, and installs it when it quits.
+GitHub always serves that link from the newest release, so each release only lists itself. The appcast gives the new version, its build number (Sparkle compares `CFBundleVersion`, the workflow's run number) and the zip's URL and EdDSA signature. The app downloads the zip, refuses it unless the signature matches `SUPublicEDKey` in `Support/Info.plist`, and silently swaps and relaunches once the panel is closed and the Mac is idle for 5 minutes or locked (falling back to install on quit).
 
 The signing key is free and has nothing to do with Apple: it's an ed25519 key pair made by Sparkle's `generate_keys`. Set it up once:
 

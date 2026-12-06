@@ -40,7 +40,7 @@
 	<key>SUPublicEDKey</key>
 	<string>eEtMm5bb5chP2EYYxnfuuDC3y/xLkmf4GL6Jkwz3rxk=</string>
 	<!-- Check once a day without asking first, download in the background and
-	     install when the app quits. -->
+	     install silently once idle/locked (or when the app quits). -->
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUScheduledCheckInterval</key>

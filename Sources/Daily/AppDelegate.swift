@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controller: NotchController!
     private var timer: Timer?
     private var scheduledRefresh: Task<Void, Never>?
-    private let updates = Updates()
+    private var updates: Updates!
     private var observers: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -23,6 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         model = NotchModel(preferences: preferences, client: client)
         model.didRefresh = { [weak self] in self?.scheduleNextCheck() }
+        updates = Updates(isPanelBusy: { [weak model] in
+            guard let model else { return false }
+            return model.mode == .expanded || model.mode == .peek
+        })
         model.updates = updates
         controller = NotchController(model: model)
 

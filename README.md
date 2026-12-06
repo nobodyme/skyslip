@@ -24,11 +24,11 @@
 2. Open it and drag `SkySlip` onto **Applications**. Run it from there: *Open at login* is only switched on for a copy in Applications. (There's a zip of the same app too, if you'd rather unzip it.)
 3. Open it. Releases aren't notarized by Apple yet, so the first time macOS refuses to open it. Go to **System Settings › Privacy & Security**, scroll to **Security** and click **Open Anyway** next to SkySlip. On macOS 14 you can instead right-click the app and choose **Open**. macOS remembers this, so later launches open normally.
 
-SkySlip has no Dock icon or menu bar item: it lives in the notch. **Right-click** the pill or the open panel for *Check for news now*, *Open on the blog*, *Open at login*, *About SkySlip*, *Report a bug…* and *Quit SkySlip*.
+SkySlip has no Dock icon or menu bar item: it lives in the notch. **Right-click** the pill or the open panel for *Check for news now*, *Open on the blog*, *Open at login*, *About SkySlip*, *Check for updates…*, *Report a bug…* and *Quit SkySlip*.
 
 Found a bug? *Report a bug…* opens a GitHub issue with your app version, macOS version, Mac and whether it has a notch already filled in. Nothing is sent until you submit it. Ideas are welcome too, under [Issues](https://github.com/nobodyme/skyslip/issues/new/choose).
 
-SkySlip keeps itself up to date. Once a day it checks for a new release, downloads it in the background and installs it the next time it quits, which for an app that opens at login is usually when you restart. Nothing pops up. To update right away, right-click and choose *Check for updates…*.
+SkySlip keeps itself up to date. Once a day it checks for a new release, downloads it in the background, and silently installs and relaunches once the panel is closed and your Mac is idle for 5 minutes or locked (or the next time it quits). Nothing pops up. To update right away, right-click and choose *Check for updates…*.
 
 ## Using it
 
