@@ -88,10 +88,13 @@ struct PillView: View {
                 if model.isUnread {
                     Circle().fill(Theme.unreadDot).frame(width: 6, height: 6)
                     Text("\(day.count) new")
+                } else if model.waitingStatus?.isYesterday == true {
+                    Text("Yesterday")
                 } else {
                     Text(DayFormat.weekdayShort(day.date))
                 }
             }
+            .lineLimit(1)
             .font(Theme.heading(12, .semibold))
             .foregroundStyle(Theme.headline)
         }
@@ -200,7 +203,9 @@ struct DayNav: View {
                         link("\(DayFormat.weekdayShort(feed.days[newer].date)) ›", help: "Next day, \(label(feed.days[newer].date)) (→)") { model.showNewerDay() }
                     }
                     if model.dayIndex >= 2 {
-                        link("Today", help: "Back to today (T)") { model.showToday() }
+                        let title = model.waitingStatus != nil ? "Latest" : "Today"
+                        let help = model.waitingStatus != nil ? "Back to latest (T)" : "Back to today (T)"
+                        link(title, help: help) { model.showToday() }
                     }
                 }
             }
@@ -279,9 +284,24 @@ struct DailyList: View {
     private var content: some View {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("DAILY · AI NEWS").kerning(0.6)
-                        .font(Theme.body(12, .semibold))
-                        .foregroundStyle(Theme.muted)
+                    if model.dayIndex == 0, let waiting = model.waitingStatus {
+                        HStack {
+                            Text("Showing")
+                                .font(Theme.body(12, .medium))
+                                .foregroundStyle(Theme.muted)
+                            Spacer()
+                            HStack(spacing: 6) {
+                                Circle().fill(Theme.unreadDot.opacity(0.8)).frame(width: 6, height: 6)
+                                Text(waiting.label)
+                            }
+                            .font(Theme.body(11.5))
+                            .foregroundStyle(Theme.muted)
+                        }
+                    } else {
+                        Text("DAILY · AI NEWS").kerning(0.6)
+                            .font(Theme.body(12, .semibold))
+                            .foregroundStyle(Theme.muted)
+                    }
                     Button { model.open(day.url) } label: {
                         Text(DayFormat.weekday(day.date)).font(Theme.heading(24, .heavy)).foregroundColor(Theme.headline)
                             + Text("  \(DayFormat.dayMonth(day.date))").font(Theme.body(15)).foregroundColor(Theme.muted)
@@ -482,7 +502,24 @@ struct DailyCards: View {
 
     var body: some View {
         let cards = day.cards
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
+            if model.dayIndex == 0, let waiting = model.waitingStatus {
+                HStack {
+                    HStack(spacing: 4) {
+                        Text("Showing").foregroundStyle(Theme.muted)
+                        Text(DayFormat.weekday(day.date)).fontWeight(.semibold).foregroundStyle(Theme.headline)
+                    }
+                    .font(Theme.body(12))
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Circle().fill(Theme.unreadDot.opacity(0.8)).frame(width: 6, height: 6)
+                        Text(waiting.label)
+                    }
+                    .font(Theme.body(11.5))
+                    .foregroundStyle(Theme.muted)
+                }
+                .frame(width: Poster.size.width)
+            }
             ZStack {
                 if cards.indices.contains(model.cardIndex) {
                     // Like a phone feed: the next card comes up from below, the previous

@@ -334,7 +334,7 @@ final class NotchController {
 
 /// How big the notch grows in each mode.
 enum NotchLayout {
-    static let wing: CGFloat = 72
+    static let wing: CGFloat = 84
 
     static func size(for mode: NotchModel.Mode, geometry: NotchGeometry) -> CGSize {
         switch mode {
@@ -342,11 +342,11 @@ enum NotchLayout {
             // Hidden keeps the pill's frame, transparent and click-through. A panel
             // that fits entirely behind the notch counts as occluded, and macOS
             // stops drawing it, so the next pop would show stale content.
-            return CGSize(width: geometry.hasNotch ? geometry.notchWidth + 2 * wing : 230, height: geometry.notchHeight)
+            return CGSize(width: geometry.hasNotch ? geometry.notchWidth + 2 * wing : 248, height: geometry.notchHeight)
         case .peek:
             return CGSize(width: 560, height: geometry.notchHeight + 168)
         case .expanded:
-            return CGSize(width: 680, height: 626)
+            return CGSize(width: 680, height: 646)
         }
     }
 

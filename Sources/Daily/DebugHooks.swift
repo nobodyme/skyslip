@@ -1,11 +1,13 @@
 import AppKit
 import Combine
+import DailyCore
 
 /// Test hooks for driving and capturing the real running app, without Screen
 /// Recording permission. Off unless launched with `DAILY_DEBUG=1`:
 ///
 ///   DAILY_DEBUG=1 DAILY_CAPTURE_DIR=/tmp/shots open build/*.app
-///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture
+///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture | refresh
+///   scripts/debug.sh clock:<ISO 8601>   (pretend it's this time and re-evaluate the 9:00 AM release gate)
 ///   scripts/debug.sh key:up | key:down | key:left | key:right | key:t | key:esc
 ///   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 ///   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (press, move dy points down (negative is up) over ms, release)
@@ -93,6 +95,8 @@ final class DebugHooks {
         case "today": model.showToday()
         case "hide": model.hideForToday()
         case "capture": capture("manual")
+        case "refresh": Task { await model.refresh() }
+        case let clock where clock.hasPrefix("clock:"): setClock(String(clock.dropFirst(6)))
         case "menu": openAndCaptureMenu()
         case "about": showAndCaptureAbout()
         case "bug-url": Self.log("bug-url \(AboutAndFeedback.bugReportURL(hasNotch: model.geometry.hasNotch)?.absoluteString ?? "none")")
@@ -109,6 +113,15 @@ final class DebugHooks {
         "up": (126, "\u{F700}"), "down": (125, "\u{F701}"), "left": (123, "\u{F702}"), "right": (124, "\u{F703}"),
         "w": (13, "w"), "s": (1, "s"), "j": (38, "j"), "k": (40, "k"), "t": (17, "t"), "esc": (53, "\u{1B}"),
     ]
+
+    /// Pretends it's this time (ISO 8601, e.g. 2026-12-01T07:30:00+05:30) and
+    /// re-evaluates the 9:00 AM release gate.
+    private func setClock(_ text: String) {
+        guard let date = ISO8601DateFormatter().date(from: text) else { return Self.log("bad clock \(text)") }
+        model.now = { date }
+        model.popIfDue()
+        Self.log("clock \(date.formatted(.iso8601)), visibleLatest=\(model.feed?.latest.date ?? "none"), waiting=\(model.waitingStatus?.label ?? "none")")
+    }
 
     private func press(_ name: String) {
         guard let (code, characters) = Self.keyCodes[name],

@@ -5,11 +5,12 @@ What users see is in the [README](README.md). This is how the app gets its news,
 ## How it works
 
 <p align="center">
-  <img src="docs/how-it-works.svg" width="100%" alt="A daily job picks the day's AI news around 9am and commits it to the blog repo. The blog's deploy publishes latest.json, a static file with the last 7 days. SkySlip asks for it at launch, on wake or unlock and every 30 minutes, sending the last ETag, and gets back an empty 304 when nothing changed. A new day pops in the notch once, and the last copy is kept for offline use.">
+  <img src="docs/how-it-works.svg" width="100%" alt="A daily job picks the day's AI news around 8:45am IST and commits it to the blog repo. The blog's deploy publishes latest.json, a static file with the last 7 days. SkySlip asks for it at launch, on wake or unlock, every 30 minutes (and every 5 minutes from 8:45am local while waiting for today's edition), sending the last ETag and getting back an empty 304 when nothing changed. Each edition releases at 9:00am local time on its date (or as soon as published East of India), pops once, and keeps the last copy for offline use.">
 </p>
 
 - **No API, no token, no server.** The feed is a static file on the blog ([thecuriousengineer.dev/daily/latest.json](https://thecuriousengineer.dev/daily/latest.json)), built from the blog's own Daily data (`src/pages/daily/latest.json.ts` in the blog repo). It holds the last 7 days, newest first, plus a link to the day before them. Each item has its headline, gist, @handle, links and its section's colours, so the app matches the site without its own copy of them.
-- **Cheap to poll.** SkySlip sends the last `ETag`, so an unchanged feed is an empty `304`. The last good copy is kept in `~/Library/Application Support/com.nobodyme.daily/` for offline use.
+- **Cheap to poll, accurate in the morning.** SkySlip sends the last `ETag`, so an unchanged feed is an empty `304`. Once today's edition is fetched it checks every 30 minutes; while waiting for today's edition from 8:45am local onward (with an 8:50am catch-up) it checks every 5 minutes so fresh publishes land promptly. The last good copy is kept in `~/Library/Application Support/com.nobodyme.daily/` for offline use.
+- **Releases at 9:00 AM local time.** Each day's edition is held (pill, peek and expanded view) until `YYYY-MM-DD 09:00` in the reader's local timezone (`PopPolicy.releasedFeed`). West of India (and in India when published before 9am), today's edition drops right at 9:00 AM; East of India, it releases as soon as published. Before today's edition releases, hovering the notch shows *Yesterday* and the expanded view shows *Showing Monday* with a quiet *Tue · 9:00 AM* or *Tue · soon* cue. If nobody has touched the Mac for 5 minutes at 9:00 AM, the 12-second peek waits (re-checking every minute and on wake/unlock) rather than playing to an empty room.
 - **Nothing private.** The notch panel is an ordinary borderless window placed over the notch, above the menu bar. Macs without a notch get the same pill at the top centre. Hovering needs no Accessibility permission, and no Screen Recording either.
 
 The diagram is [docs/how-it-works.svg](docs/how-it-works.svg), plain SVG you can edit by hand. It follows the reader's light or dark mode.
@@ -38,7 +39,8 @@ open build/SkySlip.app --args --reset
 
 # Drive and capture the real running app (debug builds of behaviour, no Screen Recording needed)
 open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR=/tmp/live
-scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, capture
+scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, capture, refresh
+scripts/debug.sh clock:2026-12-01T07:30:00+05:30   # pretend it's this time and re-evaluate the 9:00 AM release gate
 scripts/debug.sh key:up   # real key presses (key:down, key:left, key:right, key:t, key:esc)
 scripts/debug.sh click:215,190   # a real click, in points from the panel's top-left
 scripts/debug.sh drag:340,300,-120   # a real mouse drag on the card (negative is up)
