@@ -611,15 +611,15 @@ struct Poster: View {
             Text(card.number)
                 .font(Theme.heading(96, .heavy))
                 .kerning(-5)
-                .foregroundStyle(ink.opacity(layout == .longPrompt || layout == .denseHeadline ? 0.08 : 0.12))
+                .foregroundStyle(ink.opacity(layout == .prompt || layout == .denseHeadline ? 0.08 : 0.12))
                 .padding(.trailing, 16)
                 .offset(y: 12)
                 .accessibilityHidden(true)
 
             Group {
                 switch layout {
-                case .longPrompt:
-                    longPromptBody(ink: ink)
+                case .prompt:
+                    promptBody(ink: ink)
                 case .standard, .compactHeadline, .denseHeadline:
                     standardBody(ink: ink, layout: layout)
                 }
@@ -656,9 +656,7 @@ struct Poster: View {
         }
     }
 
-    private var quotedTitle: String {
-        card.item.isPrompt ? "“\(card.item.title)”" : card.item.title
-    }
+    private var quotedPrompt: String { "“\(card.item.title)”" }
 
     private var headerRow: some View {
         HStack {
@@ -670,7 +668,7 @@ struct Poster: View {
         .kerning(0.8)
     }
 
-    /// Standard card (stories and short prompts): balanced 1.45× editorial hierarchy
+    /// Story card: balanced 1.45× editorial hierarchy
     /// (21pt Bold title / 14.5pt Regular gist in system sans), with compact and dense
     /// step-downs if a story headline is unusually long.
     private func standardBody(ink: Color, layout: CardLayout) -> some View {
@@ -680,7 +678,7 @@ struct Poster: View {
                 (18, 16.5, .bold, -0.3, 2.5, 14, 11)
             case .denseHeadline:
                 (15, 14, .semibold, -0.15, 3, 13, 10)
-            case .standard, .longPrompt:
+            case .standard, .prompt:
                 (21, 19, .bold, -0.4, 2.5, 14.5, 12)
             }
 
@@ -689,7 +687,7 @@ struct Poster: View {
                 .layoutPriority(2)
             Spacer(minLength: 10)
             VStack(alignment: .leading, spacing: spacing) {
-                Text(styled(quotedTitle,
+                Text(styled(card.item.title,
                             font: Theme.body(titleSize, titleWeight),
                             code: .system(size: codeSize, weight: titleWeight, design: .monospaced)))
                     .kerning(tracking)
@@ -702,42 +700,43 @@ struct Poster: View {
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                sourceRow(ink: ink, showCopyIcon: card.item.isPrompt)
+                sourceRow(ink: ink)
             }
             Spacer(minLength: 10)
         }
     }
 
-    /// Long prompt (> 180 chars): gist leads as the summary, full prompt sits in a
-    /// subtle inset surface (hugging its text when it fits, scrolling cleanly when an
-    /// even longer prompt overflows), and Copy becomes a clear pill button.
-    private func longPromptBody(ink: Color) -> some View {
+    /// Prompt Reading Card (every prompt): the gist leads as a bold summary with
+    /// the @handle and links running on after it, then the prompt in a subtle inset
+    /// surface with the Copy pill in its bottom-right corner. Like a story, the group
+    /// sits in the middle of the card when it fits; a prompt too long to fit fills
+    /// the room left and its text scrolls under a pill that stays put.
+    private func promptBody(ink: Color) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             headerRow
-                .padding(.bottom, 14)
                 .layoutPriority(2)
+            Spacer(minLength: 12)
 
-            if let gist = card.item.gist {
-                Text(gist)
-                    .font(Theme.body(15, .bold))
-                    .kerning(-0.3)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 12)
-                    .layoutPriority(2)
-            }
+            promptHead(ink: ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 12)
+                .layoutPriority(2)
 
             ViewThatFits(in: .vertical) {
                 // Fits completely: hugs the prompt tightly with no ScrollView, so
                 // trackpad swipes anywhere on the card page straight to the next card.
-                promptText(ink: ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(promptBoxBackground(ink: ink))
+                VStack(alignment: .trailing, spacing: 8) {
+                    promptText(ink: ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding([.horizontal, .top], 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    copyPill(ink: ink)
+                        .padding([.trailing, .bottom], 10)
+                }
+                .background(promptBoxBackground(ink: ink))
 
-                // Overflows the card height: fills the remaining space between gist
-                // and footer and scrolls vertically without ever clipping chrome.
+                // Overflows the card height: fills the space left below the gist and
+                // scrolls the prompt text without ever moving the pill or clipping chrome.
                 overflowingPromptBox(ink: ink)
             }
             .background(
@@ -748,18 +747,45 @@ struct Poster: View {
             .layoutPriority(1)
 
             Spacer(minLength: 12)
-
-            HStack(spacing: 6) {
-                attributionLinks(ink: ink)
-                Spacer(minLength: 8)
-                copyPill(ink: ink)
-            }
-            .layoutPriority(2)
         }
     }
 
+    /// The gist, then "@handle · link ↗ · link ↗" on the same line where it ends, as
+    /// on the blog. A space before the handle lets the line break there; each link
+    /// keeps its words and ↗ together.
+    private func promptHead(ink: Color) -> some View {
+        let sourceInk = ink.opacity(card.section.hasDarkInk ? 1 : 0.76)
+        let sourceFont = Theme.body(11.5, .medium)
+        var text = AttributedString()
+        if let gist = card.item.gist {
+            var part = AttributedString(gist + " ")
+            part.font = Theme.body(15, .bold)
+            part.kern = -0.3
+            text += part
+        }
+        var handle = AttributedString("@\(card.item.handle)")
+        handle.font = sourceFont
+        handle.foregroundColor = sourceInk
+        text += handle
+        for extra in card.item.extras {
+            var separator = AttributedString(" · ")
+            separator.font = sourceFont
+            separator.foregroundColor = sourceInk
+            var link = AttributedString("\(extra.label) ↗".replacingOccurrences(of: " ", with: "\u{00A0}"))
+            link.font = sourceFont
+            link.foregroundColor = sourceInk
+            link.underlineStyle = .single
+            link.link = extra.url
+            text += separator + link
+        }
+        // Its links go through the panel's openURL handler, like every other link here.
+        return Text(text)
+            .lineSpacing(2)
+            .tint(sourceInk)
+    }
+
     private func promptText(ink: Color) -> some View {
-        Text(styled(quotedTitle,
+        Text(styled(quotedPrompt,
                     font: Theme.body(13, .medium),
                     code: .system(size: 12, weight: .medium, design: .monospaced)))
             .lineSpacing(3.5)
@@ -775,9 +801,21 @@ struct Poster: View {
             )
     }
 
-    @ViewBuilder
     private func overflowingPromptBox(ink: Color) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        VStack(alignment: .trailing, spacing: 8) {
+            scrollingPromptText(ink: ink)
+                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+            copyPill(ink: ink)
+                .padding([.trailing, .bottom], 10)
+        }
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+        .background(promptBoxBackground(ink: ink))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// Only the prompt text scrolls; the Copy pill below it stays in view.
+    @ViewBuilder
+    private func scrollingPromptText(ink: Color) -> some View {
         if isSnapshot {
             // ImageRenderer draws nothing inside a ScrollView, so snapshot mode
             // renders the top of the prompt inside a bounded GeometryReader with
@@ -788,7 +826,7 @@ struct Poster: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 14)
                         .padding(.trailing, 20)
-                        .padding(.vertical, 14)
+                        .padding(.top, 14)
                         .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
                         .clipped()
                         .mask(
@@ -805,20 +843,15 @@ struct Poster: View {
                     .padding(.top, 12)
                     .padding(.trailing, 6)
             }
-            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-            .background(promptBoxBackground(ink: ink))
-            .clipShape(shape)
         } else {
             ScrollView(.vertical) {
                 promptText(ink: ink)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(14)
+                    .padding([.horizontal, .top], 14)
+                    .padding(.bottom, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.automatic)
-            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-            .background(promptBoxBackground(ink: ink))
-            .clipShape(shape)
         }
     }
 
@@ -835,24 +868,10 @@ struct Poster: View {
         .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.76))
     }
 
-    private func sourceRow(ink: Color, showCopyIcon: Bool) -> some View {
+    private func sourceRow(ink: Color) -> some View {
         HStack(spacing: 4) {
             attributionLinks(ink: ink)
             Spacer()
-            if showCopyIcon {
-                // A tick for 2 seconds once copied, as on the blog's Cards.
-                let copied = model.copiedPrompt == card.item.title
-                Button { model.copyPrompt(card.item.title) } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 11.5, weight: copied ? .bold : .regular))
-                        .foregroundStyle(ink.opacity(0.85))
-                        .frame(width: 18, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(copied ? "Copied" : "Copy prompt")
-                .accessibilityLabel(copied ? "Copied" : "Copy prompt")
-            }
         }
         .padding(.top, 6)
     }
