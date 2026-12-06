@@ -38,7 +38,7 @@
 	<key>SUFeedURL</key>
 	<string>https://github.com/nobodyme/skyslip/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>eEtMm5bb5chP2EYYxnfuuDC3y/xLkmf4GL6Jkwz3rxk=</string>
+	<string>Ec9oGxKpReKmv4+kjjOR2Xl1KpSo/m1nriHhA7zHRnM=</string>
 	<!-- Check once a day without asking first, download in the background and
 	     install silently once idle/locked (or when the app quits). -->
 	<key>SUEnableAutomaticChecks</key>
