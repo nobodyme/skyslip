@@ -62,6 +62,21 @@ jobs:
           lipo "$APP/Contents/MacOS/Daily" -verify_arch arm64 x86_64
           codesign --verify --deep --strict --verbose=2 "$APP"
 
+      - name: Check the appcast
+        # With a throwaway key, the way a release signs its zip: the appcast is
+        # valid XML and its signature checks out.
+        run: |
+          APP="build/$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" Support/Info.plist).app"
+          WORK="$RUNNER_TEMP/appcast"
+          mkdir -p "$WORK"
+          ditto -c -k --keepParent "$APP" "$WORK/test.zip"
+          openssl genpkey -algorithm ed25519 -out "$WORK/key.pem"
+          KEY="$(openssl pkey -in "$WORK/key.pem" -outform DER | tail -c 32 | base64)"
+          SPARKLE_PRIVATE_KEY="$KEY" scripts/appcast.sh "$WORK/test.zip" 0.0.0 "$GITHUB_RUN_NUMBER" > "$WORK/appcast.xml"
+          xmllint --noout "$WORK/appcast.xml"
+          SIGNATURE="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' "$WORK/appcast.xml")"
+          printf '%s' "$KEY" | .build/artifacts/sparkle/Sparkle/bin/sign_update --verify "$WORK/test.zip" "$SIGNATURE" --ed-key-file -
+
       - name: Pack and check the disk image
         # Mounts the image and checks the app inside, as a release does.
         run: scripts/dmg.sh

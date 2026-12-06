@@ -40,6 +40,8 @@ final class NotchModel: ObservableObject {
     @Published var geometry: NotchGeometry = .preview
     /// Bumped to rebuild the views from scratch (see NotchController's occlusion handling).
     @Published var renderToken = 0
+    /// Set once at launch; nil in snapshots.
+    var updates: Updates?
 
     /// Whether the notch can be seen right now. False in a full-screen app's
     /// space, where a pop would go unseen, so it waits until they're back.

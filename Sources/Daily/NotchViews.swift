@@ -58,11 +58,24 @@ struct NotchMenu: View {
         Toggle("Open at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.setEnabled($0) }))
         Divider()
         Button("About \(Product.name)") { AboutAndFeedback.showAbout() }
+        if let updates = model.updates, updates.isRunning {
+            UpdatesMenuItem(updates: updates)
+        }
         if Product.repository != nil {
             Button("Report a bug…") { AboutAndFeedback.reportBug(hasNotch: model.geometry.hasNotch) }
         }
         Divider()
         Button("Quit \(Product.name)") { NSApp.terminate(nil) }
+    }
+}
+
+/// "Check for updates…", or "Update to X…" once a scheduled check has found
+/// a version it's waiting to show.
+struct UpdatesMenuItem: View {
+    @ObservedObject var updates: Updates
+
+    var body: some View {
+        Button(updates.waiting.map { "Update to \($0)…" } ?? "Check for updates…") { updates.checkForUpdates() }
     }
 }
 
