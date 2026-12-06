@@ -35,23 +35,32 @@ enum Snapshot {
         let last = today.count - 1
         let builders = today.firstIndex { $0.section.heading == "Builders" } ?? 0
         let oldest = feed.days.count - 1
-        // name, mode, view, card, day, unread, a prompt just copied, the List's end
-        let shots: [(String, NotchModel.Mode, ViewMode, Int, Int, Bool, Bool, Bool)] = [
-            ("1-pill-unread", .pill, .cards, 0, 0, true, false, false),
-            ("1b-pill-read-hover", .pill, .cards, 0, 0, false, false, false),
-            ("2-peek", .peek, .cards, 0, 0, true, false, false),
-            ("3a-list", .expanded, .list, 0, 0, false, false, false),
-            ("3a2-list-prompts", .expanded, .list, 0, 0, false, false, true),
-            ("3a3-list-prompt-copied", .expanded, .list, 0, 0, false, true, true),
-            ("3b-cards-top-story", .expanded, .cards, 0, 0, false, false, false),
-            ("3c-cards-builders", .expanded, .cards, builders, 0, false, false, false),
-            ("3d-cards-prompt", .expanded, .cards, last, 0, false, false, false),
-            ("3d2-cards-prompt-copied", .expanded, .cards, last, 0, false, true, false),
-            ("4a-list-yesterday", .expanded, .list, 0, 1, false, false, false),
-            ("4b-cards-oldest-day", .expanded, .cards, 0, oldest, false, false, false),
+        let nextDay = nextCalendarDay(after: feed.latest.date)
+        let waitingSoon = WaitingStatus(waitingForDate: nextDay, isHeldForNineAM: false, isYesterday: true)
+        let waitingNineAM = WaitingStatus(waitingForDate: nextDay, isHeldForNineAM: true, isYesterday: true)
+        // name, mode, view, card, day, unread, a prompt just copied, the List's end, waiting status
+        let shots: [(String, NotchModel.Mode, ViewMode, Int, Int, Bool, Bool, Bool, WaitingStatus?)] = [
+            ("1-pill-unread", .pill, .cards, 0, 0, true, false, false, nil),
+            ("1b-pill-read-hover", .pill, .cards, 0, 0, false, false, false, nil),
+            ("1c-pill-yesterday", .pill, .cards, 0, 0, false, false, false, waitingSoon),
+            ("2-peek", .peek, .cards, 0, 0, true, false, false, nil),
+            ("3a-list", .expanded, .list, 0, 0, false, false, false, nil),
+            ("3a-list-waiting-soon", .expanded, .list, 0, 0, false, false, false, waitingSoon),
+            ("3a-list-waiting-9am", .expanded, .list, 0, 0, false, false, false, waitingNineAM),
+            ("3a2-list-prompts", .expanded, .list, 0, 0, false, false, true, nil),
+            ("3a3-list-prompt-copied", .expanded, .list, 0, 0, false, true, true, nil),
+            ("3b-cards-top-story", .expanded, .cards, 0, 0, false, false, false, nil),
+            ("3b-cards-waiting-soon", .expanded, .cards, 0, 0, false, false, false, waitingSoon),
+            ("3b-cards-waiting-9am", .expanded, .cards, 0, 0, false, false, false, waitingNineAM),
+            ("3c-cards-builders", .expanded, .cards, builders, 0, false, false, false, nil),
+            ("3d-cards-prompt", .expanded, .cards, last, 0, false, false, false, nil),
+            ("3d2-cards-prompt-copied", .expanded, .cards, last, 0, false, true, false, nil),
+            ("4a-list-yesterday", .expanded, .list, 0, 1, false, false, false, nil),
+            ("4b-cards-oldest-day", .expanded, .cards, 0, oldest, false, false, false, nil),
+            ("4c-cards-oldest-waiting", .expanded, .cards, 0, oldest, false, false, false, waitingSoon),
         ]
-        for (name, mode, viewMode, index, day, unread, copied, listEnd) in shots {
-            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied)
+        for (name, mode, viewMode, index, day, unread, copied, listEnd, waiting) in shots {
+            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, waitingStatus: waiting)
             let size = NotchLayout.size(for: mode, geometry: model.geometry)
             let view = ZStack(alignment: .top) {
                 Color(hex: "#3E5F91")
@@ -75,5 +84,16 @@ enum Snapshot {
             print(file.path)
         }
         return 0
+    }
+
+    private static func nextCalendarDay(after day: String) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3,
+              let date = cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
+              let next = cal.date(byAdding: .day, value: 1, to: date)
+        else { return day }
+        return PopPolicy.localDayString(for: next, calendar: cal)
     }
 }

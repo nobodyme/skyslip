@@ -2,8 +2,10 @@ import AppKit
 import DailyCore
 
 /// Wires the app together and decides when to check the feed: at launch, when
-/// the Mac wakes or is unlocked, and every 30 minutes. The feed changes once a
-/// day, so that's plenty, and an unchanged feed is an empty 304.
+/// the Mac wakes or is unlocked, and on an accuracy-first timer. Once today's
+/// edition is fetched it checks every 30 minutes (empty 304 when unchanged);
+/// while waiting for today from 8:45 AM local onward it checks every 5 minutes
+/// (with an 8:50 AM catch-up) so India and East-of-India readers get today promptly.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: NotchModel!
@@ -19,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let client = FeedClient(url: preferences.feedURL, preferences: preferences, cacheDirectory: cache)
 
         model = NotchModel(preferences: preferences, client: client)
+        model.didRefresh = { [weak self] in self?.scheduleNextCheck() }
         controller = NotchController(model: model)
 
         // A background app people forget they installed is the point: start it at
@@ -31,9 +34,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
-            // Give the network a few seconds to come back after wake.
+            // Give the network a few seconds to come back after wake, but release
+            // any already-cached edition whose 9:00 AM has passed straight away.
             observers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh(after: 5) }
+                MainActor.assumeIsolated {
+                    self?.model.popIfDue()
+                    self?.refresh(after: 5)
+                }
             })
         }
         // A pop held back while a full-screen app was in front goes out on return.
@@ -43,13 +50,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.controller.reposition() }
         })
+        // Travelling across timezones or changing the system timezone immediately
+        // re-evaluates the 9:00 AM local release gate and poll schedule.
+        observers.append(NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.model.popIfDue()
+                self?.scheduleNextCheck()
+            }
+        })
+    }
 
-        let timer = Timer(timeInterval: 30 * 60, repeats: true) { [weak self] _ in
+    private func scheduleNextCheck() {
+        timer?.invalidate()
+        let now = model.now()
+        let next = PopPolicy.nextPollTime(after: now, latestFetchedDay: model.latestFetchedDay, calendar: model.calendar())
+        let timer = Timer(fire: next.date, interval: 0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh(after: 0) }
         }
-        timer.tolerance = 5 * 60
+        timer.tolerance = next.isTight ? 30 : 5 * 60
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        DebugHooks.log("next poll in \(Int(max(next.date.timeIntervalSince(now), 0) / 60)) min (tight=\(next.isTight)) at \(next.date.formatted(.iso8601))")
     }
 
     private func refresh(after seconds: Double) {

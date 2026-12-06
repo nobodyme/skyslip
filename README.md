@@ -35,11 +35,11 @@ To update, quit SkySlip, then replace the app in Applications with the new one.
 | State | What you see | How you get there |
 | --- | --- | --- |
 | Hidden | Just the notch | The day is read |
-| Pill | Section colours left, "15 new" or the weekday right | A new unread day, or hover the notch |
-| Peek | The top story, *Hide for today*, *See all 15* | Once per new day |
+| Pill | Section colours left, "15 new", "Yesterday" or the weekday right | A new unread day, or hover the notch |
+| Peek | The top story, *Hide for today*, *See all 15* | Once per new day, from 9:00 AM your time (or when published if later) |
 | Pulled down | The day as List or Cards | Click the pill or *See all* |
 
-When it's pulled down, the blog's day links sit either side of the List | Cards switch: **‹ Sat** for the day before, **Mon ›** for the day after, and **Today** once you're two or more days back. Past the oldest of the 7 days, "‹" opens the blog instead (it shows ↗). Reopening always starts at today.
+When it's pulled down, the blog's day links sit either side of the List | Cards switch: **‹ Sat** for the day before, **Mon ›** for the day after, and **Today** (or **Latest** before today's edition releases) once you're two or more days back. Past the oldest of the 7 days, "‹" opens the blog instead (it shows ↗). Reopening always starts at the latest edition.
 
 | Do this | Press |
 | --- | --- |
