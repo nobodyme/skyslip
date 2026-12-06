@@ -45,6 +45,16 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(cards.filter(\.item.isPrompt).map(\.position), ["\(cards.count - 1) / \(cards.count)", "\(cards.count) / \(cards.count)"])
     }
 
+    func testOnlyPostersWithDarkTextKeepTheirFullColour() throws {
+        let cards = try Feed.decode(fixture()).latest.cards
+        let builder = try XCTUnwrap(cards.first { $0.section.heading == "Builders" })
+        let top = try XCTUnwrap(cards.first { $0.section.heading == "Top story" })
+        XCTAssertTrue(builder.section.hasDarkInk)
+        XCTAssertFalse(top.section.hasDarkInk)
+        XCTAssertEqual(builder.poster, RGB(hex: builder.shade), "dark text: not darkened")
+        XCTAssertEqual(top.poster, RGB(hex: top.shade).mixedWithBlack(keeping: RGB.darkModeMix))
+    }
+
     func testPagesBackThroughTheWeekThenToTheBlog() throws {
         let feed = try Feed.decode(fixture())
         XCTAssertEqual(feed.older(than: 0), .day(1))

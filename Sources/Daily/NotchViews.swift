@@ -630,7 +630,7 @@ struct Poster: View {
         }
         .foregroundStyle(ink)
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.dark(card.shade)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(card.poster)))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
         .coordinateSpace(name: "poster")
@@ -698,7 +698,7 @@ struct Poster: View {
                 if let gist = card.item.gist {
                     Text(gist)
                         .font(Theme.body(gistSize, .regular))
-                        .foregroundStyle(ink.opacity(0.88))
+                        .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.88))
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -832,7 +832,7 @@ struct Poster: View {
             }
         }
         .font(Theme.body(11.5, .medium))
-        .foregroundStyle(ink.opacity(0.76))
+        .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.76))
     }
 
     private func sourceRow(ink: Color, showCopyIcon: Bool) -> some View {
