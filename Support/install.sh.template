@@ -24,6 +24,8 @@ main() {
     ZIP_URL='@ZIP_URL@'
     ZIP_SHA256='@ZIP_SHA256@'
 
+    # Braces on a variable next to "…": in a UTF-8 locale sh would read the
+    # "…" as part of the name ("unbound variable").
     say() { printf '%s\n' "$*"; }
     fail() { printf '%s\n' "Couldn't install $NAME: $*" >&2; exit 1; }
 
@@ -43,7 +45,7 @@ main() {
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT INT TERM
 
-    say "Downloading $NAME $VERSION…"
+    say "Downloading ${NAME} ${VERSION}…"
     curl -fsSL --proto-redir '=https' --tlsv1.2 -o "$work/app.zip" "$ZIP_URL" || fail "the download failed."
     actual="$(shasum -a 256 "$work/app.zip" | cut -d ' ' -f 1)"
     [ "$actual" = "$ZIP_SHA256" ] || fail "the download doesn't match its checksum."

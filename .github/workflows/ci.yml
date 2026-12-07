@@ -79,11 +79,15 @@ jobs:
 
       - name: Check the install script
         # The way a release writes it: valid sh, every placeholder filled in,
-        # and the checksum it checks the download against is the zip's.
+        # and the checksum it checks the download against is the zip's. No
+        # variable runs straight into a non-ASCII character ("$VERSION…"): in
+        # a UTF-8 locale macOS sh reads that character as part of the name,
+        # and set -u stops the script on an "unbound variable". Write ${VERSION}.
         run: |
           WORK="$RUNNER_TEMP/appcast"
           scripts/install-script.sh "$WORK/test.zip" 0.0.0 > "$WORK/install.sh"
           sh -n "$WORK/install.sh"
+          perl -ne 'if (/\$[A-Za-z_]\w*[^\x00-\x7f]/) { print "$ARGV:$.: $_"; $bad = 1 } END { exit $bad }' "$WORK/install.sh"
           ! grep -n '@[A-Z_]*@' "$WORK/install.sh"
           grep -q "ZIP_SHA256='$(shasum -a 256 "$WORK/test.zip" | cut -d ' ' -f 1)'" "$WORK/install.sh"
 
