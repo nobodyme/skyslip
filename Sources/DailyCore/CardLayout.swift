@@ -3,19 +3,19 @@ import Foundation
 /// How a card in Cards view lays out its text, shared across the Mac app (and
 /// mirrored by the blog's `DailyDay.astro` thresholds).
 public enum CardLayout: Equatable, Sendable {
-    /// Standard poster: balanced editorial hierarchy (1.45× title-to-gist ratio).
+    /// Standard story poster: balanced editorial hierarchy (1.45× title-to-gist ratio).
     case standard
     /// Slightly tighter headline for unusually long story headlines (181–300 chars).
     case compactHeadline
     /// Dense headline fallback for extreme story headlines (> 300 chars) so header
     /// and footer never clip off the card.
     case denseHeadline
-    /// Long prompt (> 180 chars): gist leads as the summary, full prompt sits in a
-    /// subtle inset surface (scrolling cleanly if it overflows), and Copy becomes a pill.
-    case longPrompt
+    /// Every prompt, whatever its length: the Prompt Reading Card. The gist leads;
+    /// the prompt sits in a subtle inset surface with a Copy icon in its corner,
+    /// scrolling if it overflows; the @handle and links follow below, as on a story.
+    case prompt
 
-    /// Character threshold above which a prompt switches from a bold quote poster
-    /// to the Prompt Reading Card (and above which story headlines tighten).
+    /// Character threshold above which a story headline tightens.
     public static let longThreshold = 180
     /// Character threshold above which a non-prompt story headline switches to dense mode.
     public static let denseHeadlineThreshold = 300
@@ -30,10 +30,8 @@ public enum CardLayout: Equatable, Sendable {
     }
 
     public static func of(_ item: Feed.Item) -> CardLayout {
+        if item.isPrompt { return .prompt }
         let length = item.title.count
-        if item.isPrompt {
-            return length > longThreshold ? .longPrompt : .standard
-        }
         if length > denseHeadlineThreshold { return .denseHeadline }
         if length > longThreshold { return .compactHeadline }
         return .standard

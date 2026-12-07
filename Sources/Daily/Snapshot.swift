@@ -34,6 +34,7 @@ enum Snapshot {
         let today = feed.latest.cards
         let last = today.count - 1
         let builders = today.firstIndex { $0.section.heading == "Builders" } ?? 0
+        let firstPrompt = today.firstIndex { $0.item.isPrompt } ?? last
         let oldest = feed.days.count - 1
         let nextDay = nextCalendarDay(after: feed.latest.date)
         let waitingSoon = WaitingStatus(waitingForDate: nextDay, isHeldForNineAM: false, isYesterday: true)
@@ -55,6 +56,7 @@ enum Snapshot {
             ("3c-cards-builders", .expanded, .cards, builders, 0, false, false, false, nil),
             ("3d-cards-prompt", .expanded, .cards, last, 0, false, false, false, nil),
             ("3d2-cards-prompt-copied", .expanded, .cards, last, 0, false, true, false, nil),
+            ("3d3-cards-first-prompt", .expanded, .cards, firstPrompt, 0, false, false, false, nil),
             ("4a-list-yesterday", .expanded, .list, 0, 1, false, false, false, nil),
             ("4b-cards-oldest-day", .expanded, .cards, 0, oldest, false, false, false, nil),
             ("4c-cards-oldest-waiting", .expanded, .cards, 0, oldest, false, false, false, waitingSoon),
