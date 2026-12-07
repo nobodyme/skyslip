@@ -306,7 +306,7 @@ struct DailyList: View {
 
     private var content: some View {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 6) {
                     if model.dayIndex == 0, let waiting = model.waitingStatus {
                         HStack {
                             Text("Showing")
