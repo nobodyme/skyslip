@@ -10,7 +10,7 @@ struct NotchRootView: View {
     var body: some View {
         let size = model.mode == .hidden
             ? CGSize(width: model.geometry.notchWidth, height: model.geometry.notchHeight)
-            : NotchLayout.size(for: model.mode, geometry: model.geometry)
+            : NotchLayout.size(for: model.mode, model: model)
         let shape = NotchShape(radius: NotchLayout.cornerRadius(for: model.mode))
         ZStack(alignment: .top) {
             if model.mode != .hidden || model.geometry.hasNotch {
@@ -127,10 +127,19 @@ struct PillView: View {
 
 // MARK: - Peek
 
-/// Once a day: the top story only, the same way List shows an item.
+/// Once a day: the top story only, the same way List shows an item. The panel
+/// is as tall as this view's content, so a shorter story gives a shorter peek
+/// with the buttons the same distance below it.
 struct PeekView: View {
     @ObservedObject var model: NotchModel
     let day: Feed.Day
+
+    /// The peek's height for the model's latest day: this view's own height at
+    /// the peek's width. Measured once per top story (see NotchModel.peekHeight).
+    static func height(model: NotchModel, day: Feed.Day) -> CGFloat {
+        let host = NSHostingView(rootView: PeekView(model: model, day: day).frame(width: NotchLayout.peekWidth))
+        return ceil(host.fittingSize.height)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -143,11 +152,11 @@ struct PeekView: View {
             .foregroundStyle(Theme.muted)
 
             if let top = day.topStory {
-                // At most 4 lines, and fewer if the buttons need the room.
-                ItemRow(model: model, item: top.item, colour: top.section.shades.first ?? "#8B949E", fitsSpace: true)
+                // At most 4 lines, then "…". The same room above the buttons at any length.
+                ItemRow(model: model, item: top.item, colour: top.section.shades.first ?? "#8B949E")
                     .lineLimit(4)
+                    .padding(.bottom, 12)
             }
-            Spacer(minLength: 0)
             HStack(spacing: 8) {
                 Spacer()
                 Button { model.hideForToday() } label: {
@@ -357,10 +366,6 @@ struct ItemRow: View {
     @ObservedObject var model: NotchModel
     let item: Feed.Item
     let colour: String
-    /// List gives a story all the lines it needs. The peek has a fixed height,
-    /// so there the story takes only the room left above the buttons and ends
-    /// in "…" when it runs out, rather than pushing the buttons off the bottom.
-    var fitsSpace = false
 
     var body: some View {
         if item.isPrompt {
@@ -379,7 +384,7 @@ struct ItemRow: View {
             Text(paragraph)
                 .tint(Theme.muted)
                 .lineSpacing(5)
-                .fixedSize(horizontal: false, vertical: !fitsSpace)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .contentShape(Rectangle())
         .onTapGesture { model.open(item.url) }

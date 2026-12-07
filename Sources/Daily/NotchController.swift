@@ -108,7 +108,7 @@ final class NotchController {
 
     private func frame(for mode: NotchModel.Mode) -> NSRect {
         guard let screen else { return .zero }
-        let size = NotchLayout.size(for: mode, geometry: model.geometry)
+        let size = NotchLayout.size(for: mode, model: model)
         return NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height)
     }
 
@@ -201,7 +201,7 @@ final class NotchController {
         switch model.mode {
         case .hidden:
             let geometry = model.geometry
-            let width = geometry.hasNotch ? geometry.notchWidth : NotchLayout.size(for: .pill, geometry: geometry).width
+            let width = geometry.hasNotch ? geometry.notchWidth : NotchLayout.size(for: .pill, model: model).width
             let zone = NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - geometry.notchHeight, width: width, height: geometry.notchHeight)
             if zone.insetBy(dx: -4, dy: -2).contains(point) { model.hoverNotch() }
         case .pill:
@@ -344,7 +344,11 @@ final class NotchController {
 enum NotchLayout {
     static let wing: CGFloat = 84
 
-    static func size(for mode: NotchModel.Mode, geometry: NotchGeometry) -> CGSize {
+    static let peekWidth: CGFloat = 560
+
+    @MainActor
+    static func size(for mode: NotchModel.Mode, model: NotchModel) -> CGSize {
+        let geometry = model.geometry
         switch mode {
         case .hidden, .pill:
             // Hidden keeps the pill's frame, transparent and click-through. A panel
@@ -352,8 +356,8 @@ enum NotchLayout {
             // stops drawing it, so the next pop would show stale content.
             return CGSize(width: geometry.hasNotch ? geometry.notchWidth + 2 * wing : 248, height: geometry.notchHeight)
         case .peek:
-            // Room for a 4-line top story above the buttons; a longer one ends in "…".
-            return CGSize(width: 560, height: geometry.notchHeight + 190)
+            // As tall as the top story needs, up to 4 lines (a longer one ends in "…").
+            return CGSize(width: peekWidth, height: model.peekHeight)
         case .expanded:
             return CGSize(width: 680, height: 646)
         }

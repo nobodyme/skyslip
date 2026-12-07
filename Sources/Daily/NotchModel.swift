@@ -84,6 +84,26 @@ final class NotchModel: ObservableObject {
 
     var mode: Mode { state.mode }
     var feed: Feed? { state.feed }
+
+    /// How tall the peek is: its top story, up to 4 lines, plus the heading and
+    /// buttons. Measured by laying out the peek once per top story and notch,
+    /// then reused, since the panel's frame is asked for on every mouse move.
+    var peekHeight: CGFloat {
+        guard let day = feed?.latest else { return geometry.notchHeight + 190 }
+        let key = PeekKey(top: day.topStory?.item, count: day.count, notchHeight: geometry.notchHeight)
+        if let cached = peekHeightCache, cached.key == key { return cached.height }
+        let height = PeekView.height(model: self, day: day)
+        peekHeightCache = (key, height)
+        return height
+    }
+
+    private struct PeekKey: Equatable {
+        let top: Feed.Item?
+        let count: Int
+        let notchHeight: CGFloat
+    }
+
+    private var peekHeightCache: (key: PeekKey, height: CGFloat)?
     var dayIndex: Int { state.dayIndex }
     var cardIndex: Int { state.cardIndex }
     var cardStep: Int { state.cardStep }
