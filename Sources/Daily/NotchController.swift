@@ -180,8 +180,14 @@ final class NotchController {
             }
         }) { monitors.append(monitor) }
 
+        // `handle` returns nil for an event it used up. Don't write this as
+        // `self?.handle(event) ?? event`: that turns the nil back into the event,
+        // which then reaches the panel, and macOS beeps at a key nothing took.
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel], handler: { [weak self] event in
-            MainActor.assumeIsolated { self?.handle(event) ?? event }
+            MainActor.assumeIsolated {
+                guard let self else { return event }
+                return self.handle(event)
+            }
         }) { monitors.append(monitor) }
     }
 
@@ -211,19 +217,21 @@ final class NotchController {
     /// previous one back down, like a phone feed. ←/→ move between days and T
     /// jumps back to today. These are the blog's keys.
     /// A swipe or the scroll wheel pages the cards too, one card per swipe.
+    /// Other keys do nothing, quietly: nothing in the panel takes typing, so
+    /// passing them on would only make macOS beep. ⌘ shortcuts still go through.
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard model.mode == .expanded else { return event }
         if event.type == .keyDown {
             switch event.keyCode {
-            case 53: model.collapse(); return nil // Esc
-            case 123: model.showOlderDay(); return nil // ←
-            case 124: model.showNewerDay(); return nil // →
-            case 17: model.showToday(); return nil // T
-            case 126: if model.viewMode == .cards { model.nextCard(); return nil } // ↑
-            case 125: if model.viewMode == .cards { model.previousCard(); return nil } // ↓
-            default: break
+            case 53: model.collapse() // Esc
+            case 123: model.showOlderDay() // ←
+            case 124: model.showNewerDay() // →
+            case 17: model.showToday() // T
+            case 126: if model.viewMode == .cards { model.nextCard() } // ↑
+            case 125: if model.viewMode == .cards { model.previousCard() } // ↓
+            default: if event.modifierFlags.contains(.command) { return event }
             }
-            return event
+            return nil
         }
         guard event.type == .scrollWheel, model.viewMode == .cards else { return event }
         let phase = Self.scrollPhase(of: event)
