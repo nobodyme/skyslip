@@ -731,11 +731,12 @@ struct Poster: View {
             ViewThatFits(in: .vertical) {
                 // Fits completely: hugs the prompt tightly with no ScrollView, so
                 // trackpad swipes anywhere on the card page straight to the next card.
-                // The Copy icon shares the last line when there's room for it.
-                ZStack(alignment: .bottomTrailing) {
-                    promptText(ink: ink, roomForCopy: true)
+                // The Copy icon gets a row of its own under the text, as in a long
+                // prompt; on the last line of text it gets lost.
+                VStack(alignment: .trailing, spacing: 4) {
+                    promptText(ink: ink)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(14)
+                        .padding([.horizontal, .top], 14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     copyButton(ink: ink)
                         .padding(.trailing, 9)
@@ -763,24 +764,12 @@ struct Poster: View {
         }
     }
 
-    /// With `roomForCopy`, an invisible run about as wide as the Copy icon ends
-    /// the text, so the last line stops short of the icon in the box's corner. If
-    /// that line is too full, the run wraps and the icon gets a line of its own,
-    /// as a chat bubble does with its timestamp.
-    private func promptText(ink: Color, roomForCopy: Bool = false) -> some View {
-        var text = styled(quotedPrompt,
-                          font: Theme.body(13, .medium),
-                          code: .system(size: 12, weight: .medium, design: .monospaced))
-        if roomForCopy {
-            var room = AttributedString(" 0000")
-            room.font = .system(size: 13, weight: .medium, design: .monospaced)
-            room.foregroundColor = .clear
-            text += room
-        }
-        return Text(text)
+    private func promptText(ink: Color) -> some View {
+        Text(styled(quotedPrompt,
+                    font: Theme.body(13, .medium),
+                    code: .system(size: 12, weight: .medium, design: .monospaced)))
             .lineSpacing(3.5)
             .foregroundStyle(ink.opacity(0.95))
-            .accessibilityLabel(quotedPrompt)
     }
 
     private func promptBoxBackground(ink: Color) -> some View {
