@@ -344,7 +344,8 @@ enum NotchLayout {
             // stops drawing it, so the next pop would show stale content.
             return CGSize(width: geometry.hasNotch ? geometry.notchWidth + 2 * wing : 248, height: geometry.notchHeight)
         case .peek:
-            return CGSize(width: 560, height: geometry.notchHeight + 168)
+            // Room for a 4-line top story above the buttons; a longer one ends in "…".
+            return CGSize(width: 560, height: geometry.notchHeight + 190)
         case .expanded:
             return CGSize(width: 680, height: 646)
         }
