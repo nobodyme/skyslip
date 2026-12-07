@@ -706,37 +706,46 @@ struct Poster: View {
         }
     }
 
-    /// Prompt Reading Card (every prompt): the gist leads as a bold summary with
-    /// the @handle and links running on after it, then the prompt in a subtle inset
-    /// surface with the Copy pill in its bottom-right corner. Like a story, the group
-    /// sits in the middle of the card when it fits; a prompt too long to fit fills
-    /// the room left and its text scrolls under a pill that stays put.
+    /// Prompt Reading Card (every prompt): the gist leads as a bold summary, then
+    /// the prompt in a subtle inset surface with a Copy icon in its bottom-right
+    /// corner, then "@handle · link ↗" under the box, where story cards put it.
+    /// Like a story, the group sits in the middle of the card when it fits; a prompt
+    /// too long to fit fills the room left and its text scrolls above an icon that
+    /// stays put, with the links still in view below.
     private func promptBody(ink: Color) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             headerRow
                 .layoutPriority(2)
             Spacer(minLength: 12)
 
-            promptHead(ink: ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 12)
-                .layoutPriority(2)
+            if let gist = card.item.gist {
+                Text(gist)
+                    .font(Theme.body(15, .bold))
+                    .kerning(-0.3)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 12)
+                    .layoutPriority(2)
+            }
 
             ViewThatFits(in: .vertical) {
                 // Fits completely: hugs the prompt tightly with no ScrollView, so
                 // trackpad swipes anywhere on the card page straight to the next card.
-                VStack(alignment: .trailing, spacing: 8) {
-                    promptText(ink: ink)
+                // The Copy icon shares the last line when there's room for it.
+                ZStack(alignment: .bottomTrailing) {
+                    promptText(ink: ink, roomForCopy: true)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding([.horizontal, .top], 14)
+                        .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    copyPill(ink: ink)
-                        .padding([.trailing, .bottom], 10)
+                    copyButton(ink: ink)
+                        .padding(.trailing, 9)
+                        .padding(.bottom, 11)
                 }
                 .background(promptBoxBackground(ink: ink))
 
-                // Overflows the card height: fills the space left below the gist and
-                // scrolls the prompt text without ever moving the pill or clipping chrome.
+                // Overflows the card height: fills the space left between the gist
+                // and the links, and scrolls the prompt text without ever moving the
+                // Copy icon or clipping chrome.
                 overflowingPromptBox(ink: ink)
             }
             .background(
@@ -746,50 +755,32 @@ struct Poster: View {
             )
             .layoutPriority(1)
 
+            attributionLinks(ink: ink)
+                .padding(.top, 12)
+                .layoutPriority(2)
+
             Spacer(minLength: 12)
         }
     }
 
-    /// The gist, then "@handle · link ↗ · link ↗" on the same line where it ends, as
-    /// on the blog. A space before the handle lets the line break there; each link
-    /// keeps its words and ↗ together.
-    private func promptHead(ink: Color) -> some View {
-        let sourceInk = ink.opacity(card.section.hasDarkInk ? 1 : 0.76)
-        let sourceFont = Theme.body(11.5, .medium)
-        var text = AttributedString()
-        if let gist = card.item.gist {
-            var part = AttributedString(gist + " ")
-            part.font = Theme.body(15, .bold)
-            part.kern = -0.3
-            text += part
+    /// With `roomForCopy`, an invisible run about as wide as the Copy icon ends
+    /// the text, so the last line stops short of the icon in the box's corner. If
+    /// that line is too full, the run wraps and the icon gets a line of its own,
+    /// as a chat bubble does with its timestamp.
+    private func promptText(ink: Color, roomForCopy: Bool = false) -> some View {
+        var text = styled(quotedPrompt,
+                          font: Theme.body(13, .medium),
+                          code: .system(size: 12, weight: .medium, design: .monospaced))
+        if roomForCopy {
+            var room = AttributedString(" 0000")
+            room.font = .system(size: 13, weight: .medium, design: .monospaced)
+            room.foregroundColor = .clear
+            text += room
         }
-        var handle = AttributedString("@\(card.item.handle)")
-        handle.font = sourceFont
-        handle.foregroundColor = sourceInk
-        text += handle
-        for extra in card.item.extras {
-            var separator = AttributedString(" · ")
-            separator.font = sourceFont
-            separator.foregroundColor = sourceInk
-            var link = AttributedString("\(extra.label) ↗".replacingOccurrences(of: " ", with: "\u{00A0}"))
-            link.font = sourceFont
-            link.foregroundColor = sourceInk
-            link.underlineStyle = .single
-            link.link = extra.url
-            text += separator + link
-        }
-        // Its links go through the panel's openURL handler, like every other link here.
         return Text(text)
-            .lineSpacing(2)
-            .tint(sourceInk)
-    }
-
-    private func promptText(ink: Color) -> some View {
-        Text(styled(quotedPrompt,
-                    font: Theme.body(13, .medium),
-                    code: .system(size: 12, weight: .medium, design: .monospaced)))
             .lineSpacing(3.5)
             .foregroundStyle(ink.opacity(0.95))
+            .accessibilityLabel(quotedPrompt)
     }
 
     private func promptBoxBackground(ink: Color) -> some View {
@@ -802,18 +793,19 @@ struct Poster: View {
     }
 
     private func overflowingPromptBox(ink: Color) -> some View {
-        VStack(alignment: .trailing, spacing: 8) {
+        VStack(alignment: .trailing, spacing: 4) {
             scrollingPromptText(ink: ink)
                 .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-            copyPill(ink: ink)
-                .padding([.trailing, .bottom], 10)
+            copyButton(ink: ink)
+                .padding(.trailing, 9)
+                .padding(.bottom, 11)
         }
         .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .background(promptBoxBackground(ink: ink))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    /// Only the prompt text scrolls; the Copy pill below it stays in view.
+    /// Only the prompt text scrolls; the Copy icon below it stays in view.
     @ViewBuilder
     private func scrollingPromptText(ink: Color) -> some View {
         if isSnapshot {
@@ -876,20 +868,16 @@ struct Poster: View {
         .padding(.top, 6)
     }
 
-    private func copyPill(ink: Color) -> some View {
+    /// Icon only: the box around the prompt already says what it copies. A tick
+    /// for 2 seconds once copied, as on the blog's Cards.
+    private func copyButton(ink: Color) -> some View {
         let copied = model.copiedPrompt == card.item.title
         return Button { model.copyPrompt(card.item.title) } label: {
-            HStack(spacing: 5) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 10.5, weight: .semibold))
-                Text(copied ? "Copied" : "Copy prompt")
-                    .font(Theme.body(11.5, .semibold))
-            }
-            .padding(.horizontal, 11)
-            .frame(height: 26)
-            .background(Capsule().fill(ink.opacity(0.16)))
-            .overlay(Capsule().stroke(ink.opacity(0.24), lineWidth: 1))
-            .contentShape(Capsule())
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 12.5, weight: copied ? .bold : .medium))
+                .foregroundStyle(ink.opacity(0.85))
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(copied ? "Copied" : "Copy prompt")

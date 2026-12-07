@@ -10,9 +10,9 @@ public enum CardLayout: Equatable, Sendable {
     /// Dense headline fallback for extreme story headlines (> 300 chars) so header
     /// and footer never clip off the card.
     case denseHeadline
-    /// Every prompt, whatever its length: the Prompt Reading Card. The gist leads,
-    /// with the @handle and links running on after it; the prompt sits in a subtle
-    /// inset surface with the Copy pill in its corner, scrolling if it overflows.
+    /// Every prompt, whatever its length: the Prompt Reading Card. The gist leads;
+    /// the prompt sits in a subtle inset surface with a Copy icon in its corner,
+    /// scrolling if it overflows; the @handle and links follow below, as on a story.
     case prompt
 
     /// Character threshold above which a story headline tightens.
