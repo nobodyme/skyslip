@@ -61,8 +61,8 @@ enum Snapshot {
             ("4b-cards-oldest-day", .expanded, .cards, 0, oldest, false, false, false, nil),
             ("4c-cards-oldest-waiting", .expanded, .cards, 0, oldest, false, false, false, waitingSoon),
         ]
-        // The peek with a shorter and a longer top story than today's: the story
-        // keeps to 4 lines and the buttons keep their room whatever its length.
+        // The peek with a shorter and a longer top story than today's: the panel
+        // fits the story, up to 4 lines, with the same room above the buttons.
         let peeks = [("2b-peek-short-story", 1), ("2c-peek-long-story", 4)].map { name, gists in
             (name, withTopStoryGist(feed, repeated: gists))
         }
@@ -71,7 +71,7 @@ enum Snapshot {
         }
         for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting), feed) in all {
             let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, waitingStatus: waiting)
-            let size = NotchLayout.size(for: mode, geometry: model.geometry)
+            let size = NotchLayout.size(for: mode, model: model)
             let view = ZStack(alignment: .top) {
                 Color(hex: "#3E5F91")
                 Color(hex: "#22344F").frame(height: model.geometry.notchHeight)
