@@ -27,42 +27,8 @@ You need macOS 14 or later, on Apple silicon or Intel. In Terminal, run:
 curl -fsSL https://github.com/nobodyme/skyslip/releases/latest/download/install.sh | sh
 ```
 
-It downloads the latest release, checks it against its checksum, puts SkySlip in **Applications** (replacing any copy already there) and opens it. Run it again any time to reinstall. You can read the script first: it's `install.sh` on the [latest release](https://github.com/nobodyme/skyslip/releases/latest).
+It downloads the latest release, checks it against its checksum, puts SkySlip in **Applications** (replacing any copy already there) and opens it. Run it again any time to reinstall.
 
-Or install it by hand:
-
-1. Download `SkySlip-<version>.dmg` from the [latest release](https://github.com/nobodyme/skyslip/releases/latest), under **Assets**.
-2. Open it and drag `SkySlip` onto **Applications**. Run it from there: *Open at login* is only switched on for a copy in Applications. (There's a zip of the same app too, if you'd rather unzip it.)
-3. Open it. Releases aren't notarized by Apple yet, so the first time macOS refuses to open a copy downloaded in a browser. Go to **System Settings › Privacy & Security**, scroll to **Security** and click **Open Anyway** next to SkySlip. On macOS 14 you can instead right-click the app and choose **Open**. macOS remembers this, so later launches open normally.
-
-SkySlip has no Dock icon or menu bar item: it lives in the notch. **Right-click** the pill or the open panel for *Check for news now*, *Open on the blog*, *Open at login*, *About SkySlip*, *Check for updates…*, *Report a bug…* and *Quit SkySlip*.
-
-Found a bug? *Report a bug…* opens a GitHub issue with your app version, macOS version, Mac and whether it has a notch already filled in. Nothing is sent until you submit it. Ideas are welcome too, under [Issues](https://github.com/nobodyme/skyslip/issues/new/choose).
-
-SkySlip keeps itself up to date. Once a day it checks for a new release, downloads it in the background, and silently installs and relaunches once the panel is closed and your Mac is idle for 5 minutes or locked (or the next time it quits). Nothing pops up. To update right away, right-click and choose *Check for updates…*.
-
-## Using it
-
-| State | What you see | How you get there |
-| --- | --- | --- |
-| Hidden | Just the notch | The day is read |
-| Pill | Section colours left, "15 new", "Yesterday" or the weekday right | A new unread day, or hover the notch |
-| Peek | The top story, *Hide for today*, *See all 15* | Once per new day, from 9:00 AM your time (or when published if later) |
-| Pulled down | The day as List or Cards | Click the pill or *See all* |
-
-When it's pulled down, the blog's day links sit either side of the List | Cards switch: **‹ Sat** for the day before, **Mon ›** for the day after, and **Today** (or **Latest** before today's edition releases) once you're two or more days back. Past the oldest of the 7 days, "‹" opens the blog instead (it shows ↗). Reopening always starts at the latest edition.
-
-| Do this | Press |
-| --- | --- |
-| Next card / previous card | ↑ / ↓, like a phone feed. Or swipe, scroll, or drag the card |
-| Move between days | ← / → |
-| Go to today | T |
-| Close | Esc, or click outside |
-| Open an item's X post | Click it |
-| Copy a prompt of the day | *Copy prompt* in List, the copy icon in Cards |
-
-Clicking elsewhere doesn't dismiss the peek, so it isn't gone before you've seen it.
-
-## Developing
+## Development
 
 How the app gets its news, and how to build, run and release it, is in [DEVELOPMENT.md](DEVELOPMENT.md).
