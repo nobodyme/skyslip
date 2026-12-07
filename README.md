@@ -15,9 +15,9 @@
   <img src="docs/screenshots/cards.png" width="300" alt="The top story as a full-size blue card, with the List and Cards switch above it">
 </p>
 
-- **Never in your way.** It shows up once each morning with the top story, waits while you're in a full-screen app, and hides with one click (*Hide for today*). Left alone, it goes back up after 12 seconds.
+- **Never in your way.** It shows up once each morning with the top story and hides with one click (*Hide for today*). Left alone, it goes back up after 12 seconds.
 - **Nothing to set up.** No account, no settings, no API key and no permissions to grant. It opens at login and works offline, from the last day it fetched.
-- **Curated by AI.** Each morning's picks are gathered and summarised from X by AI, with every item linking straight to the source.
+- **Curated by AI.** Each morning's picks are gathered and curated by Grok, with every item linking straight to the source.
 
 ## Install
 
