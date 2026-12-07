@@ -143,7 +143,8 @@ struct PeekView: View {
             .foregroundStyle(Theme.muted)
 
             if let top = day.topStory {
-                ItemRow(model: model, item: top.item, colour: top.section.shades.first ?? "#8B949E")
+                // At most 4 lines, and fewer if the buttons need the room.
+                ItemRow(model: model, item: top.item, colour: top.section.shades.first ?? "#8B949E", fitsSpace: true)
                     .lineLimit(4)
             }
             Spacer(minLength: 0)
@@ -330,14 +331,15 @@ struct DailyList: View {
                         // or the lazy stack draws only one of two rows that share one.
                         ForEach(section.items.indices.map { ("\(section.heading)-\($0)", section.items[$0]) }, id: \.0) { _, item in
                             ItemRow(model: model, item: item, colour: section.shades.first ?? "#8B949E")
-                                .padding(.bottom, 14)
+                                .padding(.bottom, 28)
                         }
                     } header: {
                         Text(section.heading.uppercased()).kerning(0.6)
                             .font(Theme.body(12, .semibold))
                             .foregroundStyle(Theme.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 6)
+                            .padding(.top, 6)
+                            .padding(.bottom, 12)
                             .background(Color.black)
                     }
                 }
@@ -355,6 +357,10 @@ struct ItemRow: View {
     @ObservedObject var model: NotchModel
     let item: Feed.Item
     let colour: String
+    /// List gives a story all the lines it needs. The peek has a fixed height,
+    /// so there the story takes only the room left above the buttons and ends
+    /// in "…" when it runs out, rather than pushing the buttons off the bottom.
+    var fitsSpace = false
 
     var body: some View {
         if item.isPrompt {
@@ -372,8 +378,8 @@ struct ItemRow: View {
                 .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
             Text(paragraph)
                 .tint(Theme.muted)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(5)
+                .fixedSize(horizontal: false, vertical: !fitsSpace)
         }
         .contentShape(Rectangle())
         .onTapGesture { model.open(item.url) }
@@ -389,7 +395,7 @@ struct ItemRow: View {
                     .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
                 Text(promptGistHeader)
                     .tint(Theme.muted)
-                    .lineSpacing(3)
+                    .lineSpacing(5)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .contentShape(Rectangle())

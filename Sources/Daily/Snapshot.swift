@@ -59,7 +59,15 @@ enum Snapshot {
             ("4b-cards-oldest-day", .expanded, .cards, 0, oldest, false, false, false, nil),
             ("4c-cards-oldest-waiting", .expanded, .cards, 0, oldest, false, false, false, waitingSoon),
         ]
-        for (name, mode, viewMode, index, day, unread, copied, listEnd, waiting) in shots {
+        // The peek with a shorter and a longer top story than today's: the story
+        // keeps to 4 lines and the buttons keep their room whatever its length.
+        let peeks = [("2b-peek-short-story", 1), ("2c-peek-long-story", 4)].map { name, gists in
+            (name, withTopStoryGist(feed, repeated: gists))
+        }
+        let all = shots.map { ($0, feed) } + peeks.map { name, feed in
+            ((name, NotchModel.Mode.peek, ViewMode.cards, 0, 0, true, false, false, WaitingStatus?.none), feed)
+        }
+        for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting), feed) in all {
             let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, waitingStatus: waiting)
             let size = NotchLayout.size(for: mode, geometry: model.geometry)
             let view = ZStack(alignment: .top) {
@@ -84,6 +92,20 @@ enum Snapshot {
             print(file.path)
         }
         return 0
+    }
+
+    /// The feed with the latest day's top story's gist cut to a third
+    /// (`repeated: 1`) or said several times over, to try other lengths.
+    private static func withTopStoryGist(_ feed: Feed, repeated: Int) -> Feed {
+        var feed = feed
+        guard let s = feed.days[0].sections.firstIndex(where: { $0.items.contains { !$0.isPrompt } }),
+              let i = feed.days[0].sections[s].items.firstIndex(where: { !$0.isPrompt }),
+              let gist = feed.days[0].sections[s].items[i].gist
+        else { return feed }
+        let words = gist.split(separator: " ")
+        let short = words.prefix(max(1, words.count / 3)).joined(separator: " ") + "."
+        feed.days[0].sections[s].items[i].gist = repeated == 1 ? short : Array(repeating: gist, count: repeated).joined(separator: " ")
+        return feed
     }
 
     private static func nextCalendarDay(after day: String) -> String {
