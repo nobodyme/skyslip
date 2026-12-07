@@ -306,7 +306,10 @@ struct DailyList: View {
 
     private var content: some View {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                VStack(alignment: .leading, spacing: 6) {
+                // The blog's 14.5px from the label's baseline to the top of the day's
+                // capitals, scaled to the app's 14pt text (14/16): about 13pt, which
+                // is 10pt of spacing plus the fonts' own 3pt.
+                VStack(alignment: .leading, spacing: 10) {
                     if model.dayIndex == 0, let waiting = model.waitingStatus {
                         HStack {
                             Text("Showing")
