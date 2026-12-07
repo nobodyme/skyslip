@@ -11,8 +11,8 @@ Every merge to `main` publishes a new [GitHub Release](https://github.com/nobody
 3. Builds the universal app (`scripts/bundle.sh`) with that version stamped into its `Info.plist`. The build number (`CFBundleVersion`) is the workflow's run number.
 4. Signs and notarizes it, if the signing secrets are set (see below).
 5. Packs it two ways: a disk image (`scripts/dmg.sh`) that people open and drag onto the Applications link inside, and a zip. The disk image is mounted and the app inside checked before it ships. With the signing secrets set, the disk image is signed and notarized too.
-6. Signs the zip for updates and writes `appcast.xml` (`scripts/appcast.sh`), if the updates key is set (see below).
-7. Creates the tag `vX.Y.Z` and a release with `SkySlip-X.Y.Z.dmg`, `SkySlip-X.Y.Z.zip`, a `.sha256` checksum for each, and `appcast.xml`.
+6. Writes `install.sh`, the Terminal install (`scripts/install-script.sh`, see below), and signs the zip for updates and writes `appcast.xml` (`scripts/appcast.sh`), if the updates key is set (see below).
+7. Creates the tag `vX.Y.Z` and a release with `SkySlip-X.Y.Z.dmg`, `SkySlip-X.Y.Z.zip`, a `.sha256` checksum for each, `install.sh` and `appcast.xml`.
 
 A push that only changes Markdown files, `docs/`, `LICENSE*` or `.gitignore` does not release. To release `main` anyway, run the **Release** workflow by hand from the Actions tab.
 
@@ -99,6 +99,26 @@ Without `SPARKLE_PRIVATE_KEY` a release has no `appcast.xml` and the run shows a
 Ad-hoc signed builds are signed without the hardened runtime: under it macOS only loads frameworks from the same team, and an ad-hoc signature has no team, so the app couldn't load Sparkle. Developer ID builds keep the hardened runtime, which notarization needs.
 
 ## Installing from a release
+
+From Terminal:
+
+```sh
+curl -fsSL https://github.com/nobodyme/skyslip/releases/latest/download/install.sh | sh
+```
+
+Each release attaches its own `install.sh`: `scripts/install-script.sh` fills in `Support/install.sh.template` with the product name, the version, the zip's URL and the zip's SHA-256. The script downloads the zip, refuses it unless the checksum and the app's code signature check out, quits a copy running from the same place, puts the app in `/Applications` (or `~/Applications` if `/Applications` isn't writable) and opens it. It refuses to run as root, so the app stays owned by the user and Sparkle can replace it without a password.
+
+Why there's no **Open Anyway** step: Gatekeeper only checks files that carry the `com.apple.quarantine` flag, which browsers, Mail and AirDrop add to what they download. `curl` doesn't add it, and neither does Sparkle when the app downloads an update (the app isn't sandboxed and doesn't set `LSFileQuarantineEnabled`). So an ad-hoc signed app installed this way opens without asking, and so do its updates. This trusts the download instead of Apple's malware scan, which is why the script checks the checksum and Sparkle checks the EdDSA signature.
+
+To test the script without a release, serve a zip and the script from your Mac (`ZIP_URL` points the script at it):
+
+```sh
+ZIP_URL=http://127.0.0.1:8000/SkySlip-X.Y.Z.zip scripts/install-script.sh dist/SkySlip-X.Y.Z.zip X.Y.Z > dist/install.sh
+(cd dist && python3 -m http.server 8000 --bind 127.0.0.1) &
+curl -fsSL http://127.0.0.1:8000/install.sh | sh
+```
+
+Or by hand:
 
 1. Download `SkySlip-X.Y.Z.dmg` from the [latest release](https://github.com/nobodyme/skyslip/releases/latest).
 2. Open it and drag `SkySlip` onto `Applications`. (Or download the zip, unzip it and move `SkySlip.app` to Applications.)

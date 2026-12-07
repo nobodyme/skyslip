@@ -77,6 +77,16 @@ jobs:
           SIGNATURE="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' "$WORK/appcast.xml")"
           printf '%s' "$KEY" | .build/artifacts/sparkle/Sparkle/bin/sign_update --verify "$WORK/test.zip" "$SIGNATURE" --ed-key-file -
 
+      - name: Check the install script
+        # The way a release writes it: valid sh, every placeholder filled in,
+        # and the checksum it checks the download against is the zip's.
+        run: |
+          WORK="$RUNNER_TEMP/appcast"
+          scripts/install-script.sh "$WORK/test.zip" 0.0.0 > "$WORK/install.sh"
+          sh -n "$WORK/install.sh"
+          ! grep -n '@[A-Z_]*@' "$WORK/install.sh"
+          grep -q "ZIP_SHA256='$(shasum -a 256 "$WORK/test.zip" | cut -d ' ' -f 1)'" "$WORK/install.sh"
+
       - name: Pack and check the disk image
         # Mounts the image and checks the app inside, as a release does.
         run: scripts/dmg.sh
