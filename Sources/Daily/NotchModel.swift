@@ -105,6 +105,8 @@ final class NotchModel: ObservableObject {
 
     private var peekHeightCache: (key: PeekKey, height: CGFloat)?
     var dayIndex: Int { state.dayIndex }
+    /// Today's edition isn't out yet, so the latest day says which one it shows.
+    var showsWaitingLine: Bool { dayIndex == 0 && waitingStatus != nil }
     var cardIndex: Int { state.cardIndex }
     var cardStep: Int { state.cardStep }
     var isUnread: Bool { state.isUnread }

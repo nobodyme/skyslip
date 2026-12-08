@@ -24,7 +24,10 @@ struct NotchRootView: View {
         .id(model.renderToken)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.mode)
-        .animation(.easeOut(duration: 0.2), value: model.viewMode)
+        // List and Cards are different sizes: the shape springs between them as it
+        // does between modes, and when the "Showing …" line comes or goes.
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.viewMode)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.showsWaitingLine)
         .environment(\.openURL, OpenURLAction { url in
             model.follow(url)
             return .handled
@@ -196,8 +199,8 @@ struct ExpandedView: View {
     var body: some View {
         VStack(spacing: 0) {
             DayNav(model: model, feed: feed)
-                .padding(.top, model.geometry.notchHeight + 6)
-                .padding(.bottom, 10)
+                .padding(.top, model.geometry.notchHeight + NotchLayout.Cards.navTop)
+                .padding(.bottom, NotchLayout.Cards.navBottom)
             switch model.viewMode {
             case .list: DailyList(model: model, day: day)
             case .cards: DailyCards(model: model, day: day)
@@ -240,7 +243,8 @@ struct DayNav: View {
             .background(Capsule().fill(Theme.segmentBackground))
             .overlay(Capsule().stroke(Theme.border))
         }
-        .padding(.horizontal, 24)
+        .frame(height: NotchLayout.Cards.navHeight)
+        .padding(.horizontal, NotchLayout.Cards.inset)
     }
 
     @ViewBuilder private var older: some View {
@@ -529,8 +533,8 @@ struct DailyCards: View {
 
     var body: some View {
         let cards = day.cards
-        VStack(spacing: 10) {
-            if model.dayIndex == 0, let waiting = model.waitingStatus {
+        VStack(spacing: NotchLayout.Cards.spacing) {
+            if model.showsWaitingLine, let waiting = model.waitingStatus {
                 HStack {
                     HStack(spacing: 4) {
                         Text("Showing").foregroundStyle(Theme.muted)
@@ -545,7 +549,7 @@ struct DailyCards: View {
                     .font(Theme.body(11.5))
                     .foregroundStyle(Theme.muted)
                 }
-                .frame(width: Poster.size.width)
+                .frame(width: Poster.size.width, height: NotchLayout.Cards.waitingLineHeight)
             }
             ZStack {
                 if cards.indices.contains(model.cardIndex) {
@@ -576,7 +580,7 @@ struct KeyHint: View {
         }
         .font(Theme.heading(12, .regular))
         .foregroundStyle(Theme.muted)
-        .frame(height: 18)
+        .frame(height: NotchLayout.Cards.keyHintHeight)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Up and down arrows change cards, left and right arrows change days")
     }

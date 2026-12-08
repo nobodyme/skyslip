@@ -68,6 +68,21 @@ final class NotchController {
             .removeDuplicates()
             .sink { [weak self] mode in self?.apply(mode) }
             .store(in: &cancellables)
+        // Open, the panel is List-sized or card-sized, and a little taller while the
+        // "Showing …" line is up. `@Published` sends before it stores, so the size
+        // comes from the values sent, not from the model.
+        Publishers.CombineLatest3(model.$state, model.$viewMode, model.$waitingStatus.map { $0 != nil })
+            .map { [unowned model] state, viewMode, waiting -> CGSize? in
+                guard state.mode == .expanded else { return nil }
+                return NotchLayout.size(for: .expanded, model: model, viewMode: viewMode, showsWaitingLine: state.dayIndex == 0 && waiting)
+            }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] size in
+                guard let self, let size else { return }
+                self.fit(size) { self.model.mode == .expanded }
+            }
+            .store(in: &cancellables)
         Publishers.CombineLatest(
             model.$state.map(\.dayIndex).removeDuplicates(),
             model.$viewMode.removeDuplicates()
@@ -107,8 +122,11 @@ final class NotchController {
     }
 
     private func frame(for mode: NotchModel.Mode) -> NSRect {
+        frame(for: NotchLayout.size(for: mode, model: model))
+    }
+
+    private func frame(for size: CGSize) -> NSRect {
         guard let screen else { return .zero }
-        let size = NotchLayout.size(for: mode, model: model)
         return NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height)
     }
 
@@ -123,19 +141,9 @@ final class NotchController {
             innerScrollState = .inactive
         }
 
-        let target = frame(for: mode)
-        if target.width >= panel.frame.width || target.height >= panel.frame.height {
-            // Growing: make room first, then SwiftUI animates the shape into it.
-            panel.setFrame(target, display: true)
-        } else {
-            // Shrinking: let the shape animate in, then fit the panel to it.
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, self.model.mode == mode else { return }
-                self.shrinkWork = nil
-                self.panel.setFrame(self.frame(for: mode), display: true)
-            }
-            shrinkWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        // Open, the size subscription fits the panel: it has the new state's day.
+        if mode != .expanded {
+            fit(NotchLayout.size(for: mode, model: model)) { [weak self] in self?.model.mode == mode }
         }
         // Safeguard: SwiftUI's animation clock doesn't always run for this panel
         // (just after it appears, or right after it becomes visible), and a stalled
@@ -154,6 +162,30 @@ final class NotchController {
             panel.makeKey()
         } else if panel.isKeyWindow {
             panel.resignKey()
+        }
+    }
+
+    /// Fits the panel to `target` without clipping the shape as it animates: first
+    /// the panel takes room for both the old and new shape (wider from the peek to
+    /// Cards, for instance, before it narrows), and once the animation is done it
+    /// fits the new shape, if `stillCurrent` holds.
+    private func fit(_ target: CGSize, stillCurrent: @escaping () -> Bool) {
+        shrinkWork?.cancel()
+        shrinkWork = nil
+        let room = CGSize(width: max(target.width, panel.frame.width), height: max(target.height, panel.frame.height))
+        if debugHooks != nil { DebugHooks.log("fit \(Int(target.width))x\(Int(target.height)) from \(Int(panel.frame.width))x\(Int(panel.frame.height))") }
+        if room != panel.frame.size {
+            panel.setFrame(frame(for: room), display: true)
+        }
+        if room != target {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, stillCurrent() else { return }
+                self.shrinkWork = nil
+                self.panel.setFrame(self.frame(for: self.model.mode), display: true)
+                if self.debugHooks != nil { DebugHooks.log("fitted \(Int(self.panel.frame.width))x\(Int(self.panel.frame.height))") }
+            }
+            shrinkWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
         }
     }
 
@@ -346,8 +378,43 @@ enum NotchLayout {
 
     static let peekWidth: CGFloat = 560
 
+    /// List: room for a day's paragraphs.
+    static let listSize = CGSize(width: 680, height: 646)
+
+    /// Cards: the panel hugs the poster, with the day nav's inset either side and
+    /// below it. From top to bottom: the notch, the day nav, the "Showing …" line
+    /// while today's edition waits, the poster, and the key hints.
+    enum Cards {
+        static let inset: CGFloat = 24
+        static let navTop: CGFloat = 6
+        static let navHeight: CGFloat = 30
+        static let navBottom: CGFloat = 10
+        static let spacing: CGFloat = 10
+        static let waitingLineHeight: CGFloat = 16
+        static let keyHintHeight: CGFloat = 18
+    }
+
+    static func expandedSize(viewMode: ViewMode, notchHeight: CGFloat, showsWaitingLine: Bool) -> CGSize {
+        switch viewMode {
+        case .list:
+            return listSize
+        case .cards:
+            let waiting = showsWaitingLine ? Cards.waitingLineHeight + Cards.spacing : 0
+            let height = notchHeight + Cards.navTop + Cards.navHeight + Cards.navBottom
+                + waiting + Poster.size.height + Cards.spacing + Cards.keyHintHeight + Cards.inset
+            return CGSize(width: Poster.size.width + 2 * Cards.inset, height: height)
+        }
+    }
+
     @MainActor
     static func size(for mode: NotchModel.Mode, model: NotchModel) -> CGSize {
+        size(for: mode, model: model, viewMode: model.viewMode, showsWaitingLine: model.showsWaitingLine)
+    }
+
+    /// The size for `mode`, with the view and waiting line given: the controller
+    /// passes the values being published, which the model doesn't hold yet.
+    @MainActor
+    static func size(for mode: NotchModel.Mode, model: NotchModel, viewMode: ViewMode, showsWaitingLine: Bool) -> CGSize {
         let geometry = model.geometry
         switch mode {
         case .hidden, .pill:
@@ -359,7 +426,7 @@ enum NotchLayout {
             // As tall as the top story needs, up to 4 lines (a longer one ends in "…").
             return CGSize(width: peekWidth, height: model.peekHeight)
         case .expanded:
-            return CGSize(width: 680, height: 646)
+            return expandedSize(viewMode: viewMode, notchHeight: geometry.notchHeight, showsWaitingLine: showsWaitingLine)
         }
     }
 
