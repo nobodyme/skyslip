@@ -9,6 +9,7 @@
 
 </br>
 <p align="center">SkySlip brings <a href="https://thecuriousengineer.dev/daily/">The Curious Engineer's Daily</a> to your Mac's notch, once each morning.</p>
+</br>
 
 <p align="center">
   <img src="docs/screenshots/peek.png" width="620" alt="The notch dropped down with the day's top story, and Hide for today and See all 10 buttons">
