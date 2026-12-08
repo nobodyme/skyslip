@@ -7,6 +7,7 @@
 <p align="center"><b>Your morning AI news, dropped from the top of the screen.</b><br>
 <sub><img src="docs/sections/top-story.svg" width="10" height="10" alt=""> Top story&nbsp;&nbsp;&nbsp;<img src="docs/sections/builders.svg" width="10" height="10" alt=""> Builders&nbsp;&nbsp;&nbsp;<img src="docs/sections/model-launches.svg" width="10" height="10" alt=""> Model launches&nbsp;&nbsp;&nbsp;<img src="docs/sections/product-launches.svg" width="10" height="10" alt=""> Product launches&nbsp;&nbsp;&nbsp;<img src="docs/sections/business.svg" width="10" height="10" alt=""> Business&nbsp;&nbsp;&nbsp;<img src="docs/sections/prompts.svg" width="10" height="10" alt=""> Prompts</sub></p>
 
+</br>
 <p align="center">SkySlip brings <a href="https://thecuriousengineer.dev/daily/">The Curious Engineer's Daily</a> to your Mac's notch, once each morning.</p>
 
 <p align="center">
