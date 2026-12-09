@@ -32,7 +32,7 @@ You need macOS 14 or later, on Apple silicon or Intel. In Terminal, run:
 curl -fsSL https://github.com/nobodyme/skyslip/releases/latest/download/install.sh | sh
 ```
 
-It downloads the latest release, checks it against its checksum, puts SkySlip in **Applications** (replacing any copy already there) and opens it. Run it again any time to reinstall.
+It downloads the latest release, checks it against its checksum, puts SkySlip in **Applications** (replacing any copy already there) and opens it.
 
 ## Development
 
