@@ -90,7 +90,7 @@ final class NotchModel: ObservableObject {
     /// then reused, since the panel's frame is asked for on every mouse move.
     var peekHeight: CGFloat {
         guard let day = feed?.latest else { return geometry.notchHeight + 190 }
-        let key = PeekKey(top: day.topStory?.item, count: day.count, notchHeight: geometry.notchHeight)
+        let key = PeekKey(top: (day.topStory ?? day.cards.first)?.item, count: day.count, notchHeight: geometry.notchHeight)
         if let cached = peekHeightCache, cached.key == key { return cached.height }
         let height = PeekView.height(model: self, day: day)
         peekHeightCache = (key, height)

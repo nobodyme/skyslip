@@ -39,7 +39,9 @@ final class NotchController {
     private let model: NotchModel
     private let panel = NotchPanel()
     private var screen: NSScreen?
-    private var monitors: [Any] = []
+    private var localInputMonitor: Any?
+    private var outsideClickMonitor: Any?
+    private var mouseMoveMonitors: [Any] = []
     private var cancellables: Set<AnyCancellable> = []
     private var scrollPager = ScrollPager()
     private enum InnerScrollState { case inactive, deciding, active, paging }
@@ -68,9 +70,17 @@ final class NotchController {
             .removeDuplicates()
             .sink { [weak self] mode in self?.apply(mode) }
             .store(in: &cancellables)
+        model.$state
+            .map(\.phase)
+            .removeDuplicates()
+            .sink { [weak self] phase in self?.updateMonitors(for: phase) }
+            .store(in: &cancellables)
         // Open, the panel is List-sized or card-sized, and a little taller while the
-        // "Showing …" line is up. `@Published` sends before it stores, so the size
-        // comes from the values sent, not from the model.
+        // "Showing …" line is up. `@Published` sends in `willSet` (before storing);
+        // resizing the panel synchronously inside `willSet` triggers `NSHostingView`
+        // layout while the old value is still stored, which consumes SwiftUI's
+        // pending redraw and leaves Cards -> List stuck until a second click.
+        // `.receive(on: DispatchQueue.main)` runs after the new values are stored.
         Publishers.CombineLatest3(model.$state, model.$viewMode, model.$waitingStatus.map { $0 != nil })
             .map { [unowned model] state, viewMode, waiting -> CGSize? in
                 guard state.mode == .expanded else { return nil }
@@ -78,9 +88,10 @@ final class NotchController {
             }
             .removeDuplicates()
             .dropFirst()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] size in
-                guard let self, let size else { return }
-                self.fit(size) { self.model.mode == .expanded }
+                guard let self, size != nil, self.model.mode == .expanded else { return }
+                self.fit(NotchLayout.size(for: .expanded, model: self.model)) { [weak self] in self?.model.mode == .expanded }
             }
             .store(in: &cancellables)
         Publishers.CombineLatest(
@@ -93,7 +104,7 @@ final class NotchController {
             self?.innerScrollState = .inactive
         }
         .store(in: &cancellables)
-        installMonitors()
+        installLocalInputMonitor()
         debugHooks = DebugHooks.installIfEnabled(model: model, panel: panel)
 
         // An animation that starts while the panel isn't visible yet (just after
@@ -111,11 +122,11 @@ final class NotchController {
             .store(in: &cancellables)
     }
 
-    /// Moves to the notched screen (or the main one) and fits the current mode.
+    /// Moves to the notched screen (or the primary one) and fits the current mode.
     func reposition() {
         shrinkWork?.cancel()
         shrinkWork = nil
-        screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens.first
+        screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.screens.first ?? NSScreen.main
         guard let screen else { return }
         model.geometry = NotchGeometry.of(screen)
         panel.setFrame(frame(for: model.mode), display: true)
@@ -141,9 +152,14 @@ final class NotchController {
             innerScrollState = .inactive
         }
 
-        // Open, the size subscription fits the panel: it has the new state's day.
+        // Open, the size subscription fits the panel. For other modes, defer `fit`
+        // out of `@Published`'s `willSet` so the new `state` (and `feed` on first
+        // launch peek) is stored before `panel.setFrame` triggers `NSHostingView` layout.
         if mode != .expanded {
-            fit(NotchLayout.size(for: mode, model: model)) { [weak self] in self?.model.mode == mode }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.model.mode == mode else { return }
+                self.fit(NotchLayout.size(for: mode, model: self.model)) { [weak self] in self?.model.mode == mode }
+            }
         }
         // Safeguard: SwiftUI's animation clock doesn't always run for this panel
         // (just after it appears, or right after it becomes visible), and a stalled
@@ -189,38 +205,66 @@ final class NotchController {
         }
     }
 
-    private func installMonitors() {
-        // Hovering the notch shows the pill, and moving off it hides it again.
-        // A global monitor for moves that go to other apps (while hidden the
-        // panel lets mouse events through), and a local one for moves over the
-        // panel itself. Mouse monitors need no Accessibility permission.
-        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
-            MainActor.assumeIsolated { self?.mouseMoved() }
-        }) { monitors.append(monitor) }
-        if let monitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] event in
-            MainActor.assumeIsolated { self?.mouseMoved() }
-            return event
-        }) { monitors.append(monitor) }
-
-        // A click anywhere else puts the pulled-down day away. Not the peek: for
-        // someone mid-task that would be their very next click, and they'd never
-        // see it. The peek goes on its own after a few seconds, or by its buttons.
-        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.model.mode == .expanded else { return }
-                self.model.collapse()
-            }
-        }) { monitors.append(monitor) }
-
+    private func installLocalInputMonitor() {
         // `handle` returns nil for an event it used up. Don't write this as
         // `self?.handle(event) ?? event`: that turns the nil back into the event,
         // which then reaches the panel, and macOS beeps at a key nothing took.
-        if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel], handler: { [weak self] event in
+        localInputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel], handler: { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self else { return event }
                 return self.handle(event)
             }
-        }) { monitors.append(monitor) }
+        })
+    }
+
+    /// Keeps global event monitors installed only for the phases that use them:
+    /// no click monitor while collapsed, and no mouse-move monitors while empty,
+    /// showing an unread pill, peeking before timer expiry, or expanded.
+    /// (Hidden still monitors mouse moves so hovering the notch reveals the pill.)
+    /// Takes `phase` directly because `@Published` sends in `willSet`, before
+    /// `model.state` has been updated.
+    private func updateMonitors(for phase: NotchState.Phase) {
+        // A click anywhere else puts the pulled-down day away. Not the peek: for
+        // someone mid-task that would be their very next click, and they'd never
+        // see it. The peek goes on its own after a few seconds, or by its buttons.
+        if phase == .expanded {
+            if outsideClickMonitor == nil {
+                outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, self.model.mode == .expanded else { return }
+                        self.model.collapse()
+                    }
+                }
+            }
+        } else if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
+
+        // Hovering the notch shows the pill, moving off a read pill hides it, and
+        // moving off an expired pointer-held peek collapses it. Mouse monitors need
+        // no Accessibility permission and aren't needed in other phases.
+        let needsPointer: Bool
+        switch phase {
+        case .hidden, .hoveredPill, .peeking(awaitingPointerLeave: true):
+            needsPointer = true
+        case .empty, .unreadPill, .peeking(awaitingPointerLeave: false), .expanded:
+            needsPointer = false
+        }
+        if needsPointer {
+            if mouseMoveMonitors.isEmpty {
+                if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
+                    MainActor.assumeIsolated { self?.mouseMoved() }
+                }) { mouseMoveMonitors.append(monitor) }
+                if let monitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] event in
+                    MainActor.assumeIsolated { self?.mouseMoved() }
+                    return event
+                }) { mouseMoveMonitors.append(monitor) }
+            }
+        } else if !mouseMoveMonitors.isEmpty {
+            for monitor in mouseMoveMonitors { NSEvent.removeMonitor(monitor) }
+            mouseMoveMonitors.removeAll()
+        }
     }
 
     /// Shows the pill when the pointer reaches the notch and hides it once the
@@ -254,14 +298,21 @@ final class NotchController {
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard model.mode == .expanded else { return event }
         if event.type == .keyDown {
+            if event.modifierFlags.contains(.command) { return event }
+            if !event.modifierFlags.intersection([.control, .option]).isEmpty { return nil }
+            let chars = event.charactersIgnoringModifiers
+            let isNonASCII = chars?.unicodeScalars.contains(where: { !$0.isASCII }) == true
+            if chars?.lowercased() == "t" || (isNonASCII && event.keyCode == 17) {
+                model.showToday()
+                return nil
+            }
             switch event.keyCode {
             case 53: model.collapse() // Esc
             case 123: model.showOlderDay() // ←
             case 124: model.showNewerDay() // →
-            case 17: model.showToday() // T
             case 126: if model.viewMode == .cards { model.nextCard() } // ↑
             case 125: if model.viewMode == .cards { model.previousCard() } // ↓
-            default: if event.modifierFlags.contains(.command) { return event }
+            default: break
             }
             return nil
         }
@@ -270,7 +321,10 @@ final class NotchController {
         if shouldLetInnerScrollHandle(event, phase: phase) {
             return event
         }
-        switch scrollPager.handle(phase: phase, deltaY: event.scrollingDeltaY, time: ProcessInfo.processInfo.systemUptime) {
+        // Ignore predominantly horizontal deltas so sideways trackpad motion doesn't
+        // flip cards, while still letting `.began` reset the pager for the swipe.
+        let deltaY = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? 0 : event.scrollingDeltaY
+        switch scrollPager.handle(phase: phase, deltaY: deltaY, time: ProcessInfo.processInfo.systemUptime) {
         case .next: model.nextCard()
         case .previous: model.previousCard()
         case nil: break

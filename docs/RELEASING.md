@@ -24,17 +24,17 @@ Pull requests run `.github/workflows/ci.yml` instead: build, test, bundle and pa
 
 Versions are `MAJOR.MINOR.PATCH`, tagged `vX.Y.Z`. The first release is `v0.1.0`.
 
-After that, the latest tag is bumped according to the commit messages since it:
+After that, the latest tag is bumped according to the commit titles since it:
 
-| The commit message contains | Bump  | Example            |
-| --------------------------- | ----- | ------------------ |
-| nothing special             | patch | `0.3.1` → `0.3.2`  |
-| `[minor]` or `#minor`       | minor | `0.3.1` → `0.4.0`  |
-| `[major]` or `#major`       | major | `0.3.1` → `1.0.0`  |
+| The commit title contains | Bump  | Example            |
+| ------------------------- | ----- | ------------------ |
+| nothing special           | patch | `0.3.1` → `0.3.2`  |
+| `[minor]` or `#minor`     | minor | `0.3.1` → `0.4.0`  |
+| `[major]` or `#major`     | major | `0.3.1` → `1.0.0`  |
 
-PRs are squash-merged, so the commit message is the PR title plus its description. To force a minor or major release, put the marker in the PR title, for example `Add a settings pane [minor]`. Upper or lower case both work.
+Feature PRs are squash-merged into `dev`, so each commit's title is its PR title. To force a minor or major release, put the marker in the PR title, for example `Add a settings pane [minor]`. Upper or lower case both work. Commit bodies are ignored so mentioning `[major]` or `[minor]` in a PR description cannot trigger an accidental bump.
 
-If several commits are released together, the strongest marker among them wins.
+When releasing, merge `dev` into `main` with a **merge commit** (not a squash) so `scripts/next-version.sh` still sees every PR's commit title since the last tag. If several commits are released together, the strongest marker among them wins.
 
 To check what the next version would be, from a clone with tags fetched:
 

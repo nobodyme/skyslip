@@ -163,4 +163,15 @@ final class FeedClientTests: XCTestCase {
         }
         XCTAssertNil(client.cached())
     }
+
+    func testFailedCacheWriteClearsETag() async throws {
+        // Blocking file where the cache directory should be forces createDirectory/write to fail.
+        try Data().write(to: cache)
+        preferences.etag = "\"old\""
+        StubProtocol.responses = [(200, ["ETag": "\"new\""], try fixture(), nil, nil)]
+
+        let result = try await client.fetch()
+        XCTAssertTrue(result.changed)
+        XCTAssertNil(preferences.etag)
+    }
 }
