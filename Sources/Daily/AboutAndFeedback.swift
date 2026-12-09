@@ -17,7 +17,7 @@ enum AboutAndFeedback {
     /// Nothing leaves the Mac until the person submits it on GitHub.
     @MainActor
     static func reportBug(hasNotch: Bool) {
-        if let url = bugReportURL(hasNotch: hasNotch) { NSWorkspace.shared.open(url) }
+        if let url = bugReportURL(hasNotch: hasNotch), url.isSafeHTTPS { NSWorkspace.shared.open(url) }
     }
 
     static func bugReportURL(hasNotch: Bool) -> URL? {

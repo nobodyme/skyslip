@@ -1,5 +1,24 @@
 import Foundation
 
+public extension URL {
+    /// True only for `https://` URLs with a non-empty, non-whitespace host and
+    /// no embedded userinfo (`user@host`).
+    /// Feed links are opened via `NSWorkspace.shared.open`, so non-HTTPS
+    /// schemes (`http://`, `file://`, `smb://`, `javascript:`, app deep-links,
+    /// etc.) are rejected to prevent arbitrary local execution or redirects.
+    var isSafeHTTPS: Bool {
+        guard let components = URLComponents(url: self, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "https",
+              components.user == nil,
+              components.password == nil,
+              let host = components.host,
+              !host.isEmpty,
+              !host.contains(where: \.isWhitespace)
+        else { return false }
+        return true
+    }
+}
+
 /// The last week of the Daily AI news, as the blog publishes it at
 /// `https://thecuriousengineer.dev/daily/latest.json` (built from
 /// `src/pages/daily/latest.json.ts` in the blog repo).
@@ -89,10 +108,37 @@ public struct Feed: Codable, Equatable, Sendable {
     }
 
     public static func decode(_ data: Data) throws -> Feed {
-        let feed = try JSONDecoder().decode(Feed.self, from: data)
+        var feed = try JSONDecoder().decode(Feed.self, from: data)
         guard feed.version <= supportedVersion else { throw DecodeError.unsupportedVersion(feed.version) }
+        feed = feed.sanitizingURLs()
         guard let latest = feed.days.first, latest.count > 0 else { throw DecodeError.empty }
         return feed
+    }
+
+    /// Drops any link, item, section, or day whose URL isn't `https://` with a
+    /// host, so a malformed or tampered feed entry can never reach `openURL`.
+    private func sanitizingURLs() -> Feed {
+        let safeEarlier = earlier.flatMap { $0.url.isSafeHTTPS ? $0 : nil }
+        let safeDays: [Day] = days.compactMap { day in
+            guard day.url.isSafeHTTPS else { return nil }
+            let safeSections: [Section] = day.sections.compactMap { section in
+                let safeItems: [Item] = section.items.compactMap { item in
+                    guard item.url.isSafeHTTPS else { return nil }
+                    var clean = item
+                    clean.extras = item.extras.filter { $0.url.isSafeHTTPS }
+                    return clean
+                }
+                guard !safeItems.isEmpty else { return nil }
+                var clean = section
+                clean.items = safeItems
+                return clean
+            }
+            guard !safeSections.isEmpty else { return nil }
+            var clean = day
+            clean.sections = safeSections
+            return clean
+        }
+        return Feed(version: version, days: safeDays, earlier: safeEarlier)
     }
 
     /// Today's news: the newest day. What the pill and the pop are about.

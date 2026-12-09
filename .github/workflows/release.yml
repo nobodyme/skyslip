@@ -150,6 +150,14 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$VERSION"
           lipo "$APP/Contents/MacOS/Daily" -verify_arch arm64 x86_64
           codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -d --entitlements - --xml "$APP" > "$RUNNER_TEMP/entitlements.plist"
+          grep -Fq '<key>com.apple.security.app-sandbox</key>' "$RUNNER_TEMP/entitlements.plist"
+          strings - "$APP/Contents/MacOS/Daily" > "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'CGWindowListCreateImage' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_DEBUG' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_FEED_URL' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_UPDATES' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_UPDATE_FEED_URL' "$RUNNER_TEMP/daily.strings"
 
           mkdir -p dist
           # ditto, not zip: it keeps the bundle's symlinks, permissions and

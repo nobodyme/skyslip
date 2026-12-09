@@ -177,4 +177,16 @@ final class NotchStateTests: XCTestCase {
         XCTAssertEqual(effects, [.openURL(earlier.url)])
         XCTAssertEqual(state.phase, .hidden)
     }
+
+    func testOpenRefusesNonHTTPSURLs() {
+        var state = NotchState(lastSeenDate: "2026-11-29", lastPeekedDate: "2026-11-29")
+        _ = state.receive(makeFeed(), canPop: true)
+        _ = state.expand()
+
+        for raw in ["http://example.com/", "file:///System/Applications/Calculator.app", "smb://host/share", "shortcuts://run-shortcut"] {
+            let effects = state.open(URL(string: raw)!)
+            XCTAssertEqual(effects, [], "must not open \(raw)")
+            XCTAssertEqual(state.phase, .expanded)
+        }
+    }
 }

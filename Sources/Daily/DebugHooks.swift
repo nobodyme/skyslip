@@ -1,11 +1,13 @@
 import AppKit
+#if DEBUG
 import Combine
 import DailyCore
 
 /// Test hooks for driving and capturing the real running app, without Screen
-/// Recording permission. Off unless launched with `DAILY_DEBUG=1`:
+/// Recording permission. Off unless launched with `DAILY_DEBUG=1` in a debug
+/// bundle (`CONFIGURATION=debug scripts/bundle.sh`):
 ///
-///   DAILY_DEBUG=1 DAILY_CAPTURE_DIR=/tmp/shots open build/*.app
+///   open build/*.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR="$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/shots"
 ///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture | refresh
 ///   scripts/debug.sh clock:<ISO 8601>   (pretend it's this time and re-evaluate the 9:00 AM release gate)
 ///   scripts/debug.sh key:up | key:down | key:left | key:right | key:t | key:esc
@@ -39,10 +41,10 @@ final class DebugHooks {
     static let notification = Notification.Name("com.nobodyme.daily.debug")
 
     /// Appends a line to debug.log in DAILY_CAPTURE_DIR.
-    static func log(_ line: String) {
+    static func log(_ line: @autoclosure () -> String) {
         guard let dir = ProcessInfo.processInfo.environment["DAILY_CAPTURE_DIR"] else { return }
         let file = URL(fileURLWithPath: dir).appendingPathComponent("debug.log")
-        let data = Data("\(Date().timeIntervalSince1970) \(line)\n".utf8)
+        let data = Data("\(Date().timeIntervalSince1970) \(line())\n".utf8)
         if let handle = try? FileHandle(forWritingTo: file) {
             handle.seekToEndOfFile(); handle.write(data); try? handle.close()
         } else {
@@ -319,3 +321,10 @@ final class DebugHooks {
         Self.log("captured \(file.lastPathComponent) panel=\(Int(frame.origin.x)),\(Int(frame.origin.y)) \(Int(frame.width))x\(Int(frame.height)) key=\(panel.isKeyWindow) ignoresMouse=\(panel.ignoresMouseEvents)")
     }
 }
+#else
+@MainActor
+final class DebugHooks {
+    static func log(_ line: @autoclosure () -> String) {}
+    static func installIfEnabled(model: NotchModel, panel: NSPanel) -> DebugHooks? { nil }
+}
+#endif

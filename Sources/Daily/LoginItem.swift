@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import ServiceManagement
 
@@ -6,10 +7,24 @@ enum LoginItem {
     /// Only an app bundle can be a login item; `swift run` builds can't.
     private static var isBundled: Bool { Bundle.main.bundleURL.pathExtension == "app" }
 
+    /// The user's real home directory (`/Users/<name>`), even inside the App
+    /// Sandbox where `NSHomeDirectory()` points at the container's `Data/` dir.
+    private static var realHomeDirectory: String {
+        if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
+            return String(cString: dir)
+        }
+        return NSHomeDirectory()
+    }
+
     /// Running from /Applications or ~/Applications, not a dev build.
     static var isInstalled: Bool {
-        let path = Bundle.main.bundleURL.path
-        return isBundled && (path.hasPrefix("/Applications/") || path.hasPrefix(NSHomeDirectory() + "/Applications/"))
+        let path = Bundle.main.bundleURL.standardizedFileURL.path
+        return isBundled && Self.isInstalledPath(path, homeDirectory: realHomeDirectory)
+    }
+
+    static func isInstalledPath(_ path: String, homeDirectory: String) -> Bool {
+        let normalizedHome = homeDirectory.hasSuffix("/") ? String(homeDirectory.dropLast()) : homeDirectory
+        return path.hasPrefix("/Applications/") || path.hasPrefix(normalizedHome + "/Applications/")
     }
 
     static var isEnabled: Bool {
