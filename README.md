@@ -20,7 +20,7 @@
 
 https://github.com/user-attachments/assets/7083bf37-7429-4e5b-b630-56eca99e4662
 
-- **Never in your way.** It shows up once each morning with the top story and hides with one click (*Hide for today*). Left alone, it goes back up after 12 seconds.
+- **Never in your way.** It shows up once each morning with the top story and hides with one click (*Hide for today*).
 - **Nothing to set up.** No account, no settings, no API key and no permissions to grant. It opens at login and works offline, from the last day it fetched.
 - **Curated by AI.** Each morning's picks are gathered and curated by Grok, with every item linking straight to the source.
 
@@ -32,7 +32,7 @@ You need macOS 14 or later, on Apple silicon or Intel. In Terminal, run:
 curl -fsSL https://github.com/nobodyme/skyslip/releases/latest/download/install.sh | sh
 ```
 
-It downloads the latest release, checks it against its checksum, puts SkySlip in **Applications** (replacing any copy already there) and opens it. Run it again any time to reinstall.
+It downloads the latest release, checks it against its checksum, puts SkySlip in **Applications** (replacing any copy already there) and opens it.
 
 ## Development
 
