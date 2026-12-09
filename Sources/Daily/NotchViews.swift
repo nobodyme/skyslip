@@ -91,12 +91,12 @@ struct NotchMenu: View {
             model.setPlacement(model.placement == .menuBar ? .notch : .menuBar)
         }
         Divider()
-        Button("About \(Product.name)") { AboutAndFeedback.showAbout() }
+        Button("About \(Product.name)") { model.showAbout() }
         if let updates = model.updates, updates.isRunning {
-            UpdatesMenuItem(updates: updates)
+            UpdatesMenuItem(model: model, updates: updates)
         }
         if Product.repository != nil {
-            Button("Report a bug…") { AboutAndFeedback.reportBug(hasNotch: model.geometry.hasNotch) }
+            Button("Report a bug…") { model.reportBug() }
         }
         Divider()
         Button("Quit \(Product.name)") { NSApp.terminate(nil) }
@@ -106,10 +106,11 @@ struct NotchMenu: View {
 /// "Check for updates…", or "Update to X…" once a scheduled check has found
 /// a version it's waiting to show.
 struct UpdatesMenuItem: View {
+    let model: NotchModel
     @ObservedObject var updates: Updates
 
     var body: some View {
-        Button(updates.waiting.map { "Update to \($0)…" } ?? "Check for updates…") { updates.checkForUpdates() }
+        Button(updates.waiting.map { "Update to \($0)…" } ?? "Check for updates…") { model.checkForUpdates() }
     }
 }
 

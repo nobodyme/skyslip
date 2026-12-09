@@ -262,7 +262,7 @@ final class DebugHooks {
     }
 
     private func checkForUpdatesAndCapture() {
-        model.updates?.checkForUpdates()
+        model.checkForUpdates()
         var ticks = 0
         let timer = Timer(timeInterval: 3, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
@@ -277,11 +277,19 @@ final class DebugHooks {
     private func captureOtherWindows() {
         let windows = NSApp.windows.filter { $0.isVisible && $0 !== panel }
         if windows.isEmpty { Self.log("no other windows") }
-        for window in windows { capture("window-\(window.title.isEmpty ? "untitled" : window.title)", window: window.windowNumber) }
+        for window in windows {
+            let f = window.frame
+            let title = window.title.isEmpty ? "untitled" : window.title
+            Self.log("other window title=\(title) frame=\(Int(f.origin.x)),\(Int(f.origin.y)) \(Int(f.width))x\(Int(f.height)) level=\(window.level.rawValue)")
+            capture("window-\(title)", window: window.windowNumber)
+        }
+        if !windows.isEmpty {
+            capture("panel-alongside")
+        }
     }
 
     private func showAndCaptureAbout() {
-        AboutAndFeedback.showAbout()
+        model.showAbout()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, panel] in
             guard let about = NSApp.windows.first(where: { $0.isVisible && $0 !== panel }) else { return Self.log("no About window") }
             self?.capture("about", window: about.windowNumber)
