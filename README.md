@@ -18,7 +18,15 @@
   </picture>
 </p>
 
+<div align="center">
+<details>
+<summary><b>Watch the full video</b></summary>
+<br>
+
 https://github.com/user-attachments/assets/7083bf37-7429-4e5b-b630-56eca99e4662
+
+</details>
+</div>
 
 - **Never in your way.** It shows up once each morning with the top story and hides with one click (*Hide for today*).
 - **Nothing to set up.** No account, no settings, no API key and no permissions to grant. It opens at login and works offline, from the last day it fetched.
