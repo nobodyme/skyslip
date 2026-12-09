@@ -9,6 +9,8 @@ import SwiftUI
 @MainActor
 enum Snapshot {
     static func run(arguments: [String]) -> Int32 {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
         guard let dir = arguments.first(where: { !$0.hasPrefix("--") }) else {
             print("usage: Daily --snapshot <dir> [--feed <path or url>]")
             return 2
@@ -42,29 +44,32 @@ enum Snapshot {
         let nextDay = nextCalendarDay(after: feed.latest.date)
         let waitingSoon = WaitingStatus(waitingForDate: nextDay, isHeldForNineAM: false, isYesterday: true)
         let waitingNineAM = WaitingStatus(waitingForDate: nextDay, isHeldForNineAM: true, isYesterday: true)
-        // name, mode, view, card, day, unread, a prompt just copied, the List's end, waiting status
-        let shots: [(String, NotchModel.Mode, ViewMode, Int, Int, Bool, Bool, Bool, WaitingStatus?)] = [
-            ("1-pill-unread", .pill, .cards, 0, 0, true, false, false, nil),
-            ("1b-pill-read-hover", .pill, .cards, 0, 0, false, false, false, nil),
-            ("1c-pill-yesterday", .pill, .cards, 0, 0, false, false, false, waitingSoon),
-            ("2-peek", .peek, .cards, 0, 0, true, false, false, nil),
-            ("3a-list", .expanded, .list, 0, 0, false, false, false, nil),
-            ("3a-list-waiting-soon", .expanded, .list, 0, 0, false, false, false, waitingSoon),
-            ("3a-list-waiting-9am", .expanded, .list, 0, 0, false, false, false, waitingNineAM),
-            ("3a2-list-prompts", .expanded, .list, 0, 0, false, false, true, nil),
-            ("3a3-list-prompt-copied", .expanded, .list, 0, 0, false, true, true, nil),
-            ("3b-cards-top-story", .expanded, .cards, 0, 0, false, false, false, nil),
-            ("3b-cards-waiting-soon", .expanded, .cards, 0, 0, false, false, false, waitingSoon),
-            ("3b-cards-waiting-9am", .expanded, .cards, 0, 0, false, false, false, waitingNineAM),
-            ("3c-cards-builders", .expanded, .cards, builders, 0, false, false, false, nil),
-            ("3d-cards-prompt", .expanded, .cards, last, 0, false, false, false, nil),
-            ("3d2-cards-prompt-copied", .expanded, .cards, last, 0, false, true, false, nil),
-            ("3d3-cards-first-prompt", .expanded, .cards, firstPrompt, 0, false, false, false, nil),
-            ("3e-cards-long-links", .expanded, .cards, longLinks.card, longLinks.day, false, false, false, nil),
-            ("3e2-cards-prompt-long-links", .expanded, .cards, longPromptLinks.card, longPromptLinks.day, false, false, false, nil),
-            ("4a-list-yesterday", .expanded, .list, 0, 1, false, false, false, nil),
-            ("4b-cards-oldest-day", .expanded, .cards, 0, oldest, false, false, false, nil),
-            ("4c-cards-oldest-waiting", .expanded, .cards, 0, oldest, false, false, false, waitingSoon),
+        // name, mode, view, card, day, unread, a prompt just copied, the List's end, waiting status, placement
+        let shots: [(String, NotchModel.Mode, ViewMode, Int, Int, Bool, Bool, Bool, WaitingStatus?, Placement)] = [
+            ("1-pill-unread", .pill, .cards, 0, 0, true, false, false, nil, .notch),
+            ("1b-pill-read-hover", .pill, .cards, 0, 0, false, false, false, nil, .notch),
+            ("1c-pill-yesterday", .pill, .cards, 0, 0, false, false, false, waitingSoon, .notch),
+            ("2-peek", .peek, .cards, 0, 0, true, false, false, nil, .notch),
+            ("3a-list", .expanded, .list, 0, 0, false, false, false, nil, .notch),
+            ("3a-list-waiting-soon", .expanded, .list, 0, 0, false, false, false, waitingSoon, .notch),
+            ("3a-list-waiting-9am", .expanded, .list, 0, 0, false, false, false, waitingNineAM, .notch),
+            ("3a2-list-prompts", .expanded, .list, 0, 0, false, false, true, nil, .notch),
+            ("3a3-list-prompt-copied", .expanded, .list, 0, 0, false, true, true, nil, .notch),
+            ("3b-cards-top-story", .expanded, .cards, 0, 0, false, false, false, nil, .notch),
+            ("3b-cards-waiting-soon", .expanded, .cards, 0, 0, false, false, false, waitingSoon, .notch),
+            ("3b-cards-waiting-9am", .expanded, .cards, 0, 0, false, false, false, waitingNineAM, .notch),
+            ("3c-cards-builders", .expanded, .cards, builders, 0, false, false, false, nil, .notch),
+            ("3d-cards-prompt", .expanded, .cards, last, 0, false, false, false, nil, .notch),
+            ("3d2-cards-prompt-copied", .expanded, .cards, last, 0, false, true, false, nil, .notch),
+            ("3d3-cards-first-prompt", .expanded, .cards, firstPrompt, 0, false, false, false, nil, .notch),
+            ("3e-cards-long-links", .expanded, .cards, longLinks.card, longLinks.day, false, false, false, nil, .notch),
+            ("3e2-cards-prompt-long-links", .expanded, .cards, longPromptLinks.card, longPromptLinks.day, false, false, false, nil, .notch),
+            ("4a-list-yesterday", .expanded, .list, 0, 1, false, false, false, nil, .notch),
+            ("4b-cards-oldest-day", .expanded, .cards, 0, oldest, false, false, false, nil, .notch),
+            ("4c-cards-oldest-waiting", .expanded, .cards, 0, oldest, false, false, false, waitingSoon, .notch),
+            ("5a-menubar-peek", .peek, .cards, 0, 0, true, false, false, nil, .menuBar),
+            ("5b-menubar-cards", .expanded, .cards, 0, 0, false, false, false, nil, .menuBar),
+            ("5c-menubar-list", .expanded, .list, 0, 0, false, false, false, nil, .menuBar),
         ]
         // The peek with a shorter and a longer top story than today's: the panel
         // fits the story, up to 4 lines, with the same room above the buttons.
@@ -72,23 +77,47 @@ enum Snapshot {
             (name, withTopStoryGist(feed, repeated: gists))
         }
         let all = shots.map { ($0, feed) } + peeks.map { name, feed in
-            ((name, NotchModel.Mode.peek, ViewMode.cards, 0, 0, true, false, false, WaitingStatus?.none), feed)
+            ((name, NotchModel.Mode.peek, ViewMode.cards, 0, 0, true, false, false, WaitingStatus?.none, Placement.notch), feed)
         }
-        for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting), feed) in all {
-            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, waitingStatus: waiting)
+        for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed) in all {
+            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, waitingStatus: waiting, placement: placement)
             let size = NotchLayout.size(for: mode, model: model)
+            let menuBarHeight: CGFloat = model.geometry.notchHeight
+            let topGap: CGFloat = placement == .menuBar ? menuBarHeight + 6 : 0
             let view = ZStack(alignment: .top) {
                 Color(hex: "#3E5F91")
-                Color(hex: "#22344F").frame(height: model.geometry.notchHeight)
+                Color(hex: "#22344F").frame(height: menuBarHeight)
+                if placement == .menuBar {
+                    HStack(spacing: 5) {
+                        Spacer()
+                        HStack(spacing: 2) {
+                            ForEach(0..<4, id: \.self) { _ in
+                                RoundedRectangle(cornerRadius: 1.1, style: .continuous)
+                                    .fill(Color.white.opacity(0.92))
+                                    .frame(width: 4, height: 4)
+                            }
+                        }
+                        if unread {
+                            Text("\(feed.latest.count)")
+                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.92))
+                        }
+                    }
+                    .padding(.trailing, 18)
+                    .frame(height: menuBarHeight)
+                }
                 NotchRootView(model: model)
+                    .padding(.top, topGap)
+                    .padding(.trailing, placement == .menuBar ? 12 : 0)
             }
-            .frame(width: 760, height: size.height + 40)
+            .frame(width: 760, height: topGap + size.height + 40)
             .environment(\.colorScheme, .dark)
             .environment(\.isSnapshot, true)
             .environment(\.snapshotListEnd, listEnd)
 
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
+            renderer.isOpaque = true
             guard let image = renderer.cgImage else {
                 print("Couldn't render \(name)")
                 return 1

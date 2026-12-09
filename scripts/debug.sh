@@ -1,6 +1,6 @@
 #!/bin/sh
 # Sends a test command to the app, launched with DAILY_DEBUG=1 (see DebugHooks.swift).
-#   scripts/debug.sh expand|collapse|list|cards|next|prev|older|newer|today|hover|hide|capture|refresh
+#   scripts/debug.sh expand|collapse|list|cards|next|prev|older|newer|today|hover|hide|menubar|notch|capture|refresh
 #   scripts/debug.sh clock:<ISO 8601>   (pretend it's this time, for the 9:00 AM release gate)
 #   scripts/debug.sh key:up|key:down|key:left|key:right|key:t|key:esc
 #   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
