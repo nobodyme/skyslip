@@ -36,6 +36,8 @@ enum Snapshot {
         let builders = today.firstIndex { $0.section.heading == "Builders" } ?? 0
         let firstPrompt = today.firstIndex { $0.item.isPrompt } ?? last
         let oldest = feed.days.count - 1
+        let longLinks = longestLinks(feed, prompt: false)
+        let longPromptLinks = longestLinks(feed, prompt: true)
         let nextDay = nextCalendarDay(after: feed.latest.date)
         let waitingSoon = WaitingStatus(waitingForDate: nextDay, isHeldForNineAM: false, isYesterday: true)
         let waitingNineAM = WaitingStatus(waitingForDate: nextDay, isHeldForNineAM: true, isYesterday: true)
@@ -57,6 +59,8 @@ enum Snapshot {
             ("3d-cards-prompt", .expanded, .cards, last, 0, false, false, false, nil),
             ("3d2-cards-prompt-copied", .expanded, .cards, last, 0, false, true, false, nil),
             ("3d3-cards-first-prompt", .expanded, .cards, firstPrompt, 0, false, false, false, nil),
+            ("3e-cards-long-links", .expanded, .cards, longLinks.card, longLinks.day, false, false, false, nil),
+            ("3e2-cards-prompt-long-links", .expanded, .cards, longPromptLinks.card, longPromptLinks.day, false, false, false, nil),
             ("4a-list-yesterday", .expanded, .list, 0, 1, false, false, false, nil),
             ("4b-cards-oldest-day", .expanded, .cards, 0, oldest, false, false, false, nil),
             ("4c-cards-oldest-waiting", .expanded, .cards, 0, oldest, false, false, false, waitingSoon),
@@ -94,6 +98,19 @@ enum Snapshot {
             print(file.path)
         }
         return 0
+    }
+
+    /// The story (or prompt) card whose "@handle · link ↗ · link ↗" row is
+    /// longest in the whole feed, where the row has to wrap.
+    private static func longestLinks(_ feed: Feed, prompt: Bool) -> (day: Int, card: Int) {
+        var best = (day: 0, card: 0, length: -1)
+        for (day, entry) in feed.days.enumerated() {
+            for (card, item) in entry.cards.map(\.item).enumerated() where item.isPrompt == prompt {
+                let length = item.handle.count + item.extras.reduce(0) { $0 + $1.label.count + 5 }
+                if length > best.length { best = (day, card, length) }
+            }
+        }
+        return (best.day, best.card)
     }
 
     /// The feed with the latest day's top story's gist cut to a third

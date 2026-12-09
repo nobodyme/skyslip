@@ -444,19 +444,11 @@ struct ItemRow: View {
     private var promptGistHeader: AttributedString {
         var text = styled(item.gist ?? "", font: Theme.body(13.5, .medium), code: .system(size: 12.5, design: .monospaced))
         text.foregroundColor = Theme.headline
-        var source = AttributedString(text.characters.isEmpty ? "@\(item.handle) ↗" : "  @\(item.handle) ↗")
+        var source = AttributedString(text.characters.isEmpty ? "@\(item.handle)\u{00A0}↗" : "  @\(item.handle)\u{00A0}↗")
         source.font = Theme.body(12)
         source.foregroundColor = Theme.muted
         text += source
-        for extra in item.extras {
-            var separator = AttributedString(" · ")
-            separator.font = Theme.body(12)
-            separator.foregroundColor = Theme.muted
-            var link = AttributedString("\(extra.label) ↗")
-            link.font = Theme.body(12)
-            link.link = extra.url
-            text += separator + link
-        }
+        text += links
         return text
     }
 
@@ -490,6 +482,23 @@ struct ItemRow: View {
         .accessibilityLabel(copied ? "Copied" : "Copy prompt")
     }
 
+    /// " · link ↗ · link ↗" after the handle. The spaces inside a link and before
+    /// its dot don't break, so a link wraps to the next line whole and a line
+    /// never starts with a dot, as on the blog's List.
+    private var links: AttributedString {
+        var text = AttributedString()
+        for extra in item.extras {
+            var separator = AttributedString("\u{00A0}· ")
+            separator.font = Theme.body(12)
+            separator.foregroundColor = Theme.muted
+            var link = AttributedString("\(extra.label) ↗".replacingOccurrences(of: " ", with: "\u{00A0}"))
+            link.font = Theme.body(12)
+            link.link = extra.url
+            text += separator + link
+        }
+        return text
+    }
+
     private var paragraph: AttributedString {
         var text = styled(item.title, font: Theme.heading(14, .semibold), code: .system(size: 13, weight: .bold, design: .monospaced))
         text.foregroundColor = Theme.headline
@@ -502,15 +511,7 @@ struct ItemRow: View {
         source.font = Theme.body(12)
         source.foregroundColor = Theme.muted
         text += source
-        for extra in item.extras {
-            var separator = AttributedString(" · ")
-            separator.font = Theme.body(12)
-            separator.foregroundColor = Theme.muted
-            var link = AttributedString("\(extra.label) ↗")
-            link.font = Theme.body(12)
-            link.link = extra.url
-            text += separator + link
-        }
+        text += links
         return text
     }
 }
@@ -854,13 +855,23 @@ struct Poster: View {
         }
     }
 
+    /// "@handle · link ↗ · link ↗". When it's too long for one line, a link that
+    /// doesn't fit moves to the next line whole, as on the blog's Cards, and each
+    /// dot stays at the end of the line before. In an `HStack` each link wrapped
+    /// inside its own narrow column instead.
     private func attributionLinks(ink: Color) -> some View {
-        HStack(spacing: 4) {
-            Text("@\(card.item.handle)")
-            ForEach(Array(card.item.extras.enumerated()), id: \.offset) { _, extra in
-                Text("·")
-                Button { model.open(extra.url) } label: { Text("\(extra.label) ↗").underline() }
-                    .buttonStyle(.plain)
+        let extras = card.item.extras
+        return WrappingRow(spacing: 4, lineSpacing: 5) {
+            HStack(spacing: 4) {
+                Text("@\(card.item.handle)")
+                if !extras.isEmpty { Text("·") }
+            }
+            ForEach(Array(extras.enumerated()), id: \.offset) { index, extra in
+                HStack(spacing: 4) {
+                    Button { model.open(extra.url) } label: { Text("\(extra.label) ↗").underline() }
+                        .buttonStyle(.plain)
+                    if index < extras.count - 1 { Text("·") }
+                }
             }
         }
         .font(Theme.body(11.5, .medium))
@@ -868,11 +879,9 @@ struct Poster: View {
     }
 
     private func sourceRow(ink: Color) -> some View {
-        HStack(spacing: 4) {
-            attributionLinks(ink: ink)
-            Spacer()
-        }
-        .padding(.top, 6)
+        attributionLinks(ink: ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 6)
     }
 
     /// Icon only: the box around the prompt already says what it copies. A tick
@@ -942,5 +951,56 @@ private struct PromptBoxFrameKey: PreferenceKey {
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         let next = nextValue()
         if next != .zero { value = next }
+    }
+}
+
+/// Lays its children out left to right and starts a new line when the next one
+/// won't fit, like the blog's `flex-wrap`, so a link never breaks in two.
+struct WrappingRow: Layout {
+    var spacing: CGFloat
+    var lineSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let lines = arrange(width: proposal.width ?? .infinity, subviews)
+        let width = lines.map { $0.width }.max() ?? 0
+        let height = lines.reduce(0) { $0 + $1.height } + lineSpacing * CGFloat(max(lines.count - 1, 0))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in arrange(width: bounds.width, subviews) {
+            var x = bounds.minX
+            for (index, size) in line.items {
+                subviews[index].place(at: CGPoint(x: x, y: y + (line.height - size.height) / 2),
+                                      proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += line.height + lineSpacing
+        }
+    }
+
+    private struct Line {
+        var items: [(Int, CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arrange(width: CGFloat, _ subviews: Subviews) -> [Line] {
+        var lines = [Line()]
+        for (index, subview) in subviews.enumerated() {
+            let ideal = subview.sizeThatFits(.unspecified)
+            // One item wider than the row (a very long label) wraps inside itself.
+            let size = ideal.width > width ? subview.sizeThatFits(ProposedViewSize(width: width, height: nil)) : ideal
+            if let last = lines.last, !last.items.isEmpty, last.width + spacing + size.width > width {
+                lines.append(Line())
+            }
+            var line = lines.removeLast()
+            line.width += (line.items.isEmpty ? 0 : spacing) + size.width
+            line.height = max(line.height, size.height)
+            line.items.append((index, size))
+            lines.append(line)
+        }
+        return lines
     }
 }
