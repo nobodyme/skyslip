@@ -25,8 +25,8 @@ case "${BUILD_NUMBER:-1}" in
     *[!0-9]*) echo "bundle.sh: BUILD_NUMBER must be a whole number, got '$BUILD_NUMBER'" >&2; exit 2 ;;
 esac
 
-swift build -c "$CONFIGURATION" --arch arm64 --arch x86_64
-BIN="$(swift build -c "$CONFIGURATION" --arch arm64 --arch x86_64 --show-bin-path)"
+swift build -c "$CONFIGURATION" --arch arm64
+BIN="$(swift build -c "$CONFIGURATION" --arch arm64 --show-bin-path)"
 
 NAME="$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" Support/Info.plist)"
 EXECUTABLE="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" Support/Info.plist)"
@@ -42,8 +42,21 @@ cp Support/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Installer.xpc so updates can replace the app from inside the App Sandbox;
 # Downloader.xpc isn't needed because the app already has network.client.
 mkdir -p "$APP/Contents/Frameworks"
-ditto "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
-rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+ditto "$BIN/Sparkle.framework" "$SPARKLE"
+rm -rf "$SPARKLE/Versions/B/XPCServices/Downloader.xpc"
+# Thin Sparkle to arm64 so the bundle and auto-update zips don't carry unused
+# x86_64 slices (every binary below is re-signed right afterwards).
+for bin in \
+    "$SPARKLE/Versions/B/Sparkle" \
+    "$SPARKLE/Versions/B/Autoupdate" \
+    "$SPARKLE/Versions/B/Updater.app/Contents/MacOS/Updater" \
+    "$SPARKLE/Versions/B/XPCServices/Installer.xpc/Contents/MacOS/Installer"; do
+    if [ "$(lipo -archs "$bin")" != arm64 ]; then
+        lipo "$bin" -thin arm64 -output "$bin.arm64"
+        mv "$bin.arm64" "$bin"
+    fi
+done
 install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/$EXECUTABLE"
 
 # Before signing: the signature covers Info.plist.
@@ -69,7 +82,6 @@ else
 fi
 # Inside out: Sparkle's XPC service and helpers (unsandboxed so Installer.xpc
 # can replace the app bundle), then the framework, then the sandboxed app.
-SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
 codesign "$@" "$SPARKLE/Versions/B/XPCServices/Installer.xpc"
 codesign "$@" "$SPARKLE/Versions/B/Autoupdate"
 codesign "$@" "$SPARKLE/Versions/B/Updater.app"
