@@ -14,11 +14,19 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/notch-demo-dark.svg">
-    <img src="docs/notch-demo-light.svg" width="632" alt="A MacBook's notch growing small wings with the day's section colours and a count, then dropping down with the top story">
+    <img src="docs/notch-demo-light.svg" width="632" alt="A MacBook's notch growing small wings with the day's section colours and a count, dropping down with the top story, then opening the day as a list, scrolling, switching to cards and moving to the next card">
   </picture>
 </p>
 
+<div align="center">
+<details>
+<summary><b>Watch the full video</b></summary>
+
 https://github.com/user-attachments/assets/7083bf37-7429-4e5b-b630-56eca99e4662
+
+</details>
+</div>
+</br>
 
 - **Never in your way.** It shows up once each morning with the top story and hides with one click (*Hide for today*).
 - **Nothing to set up.** No account, no settings, no API key and no permissions to grant. It opens at login and works offline, from the last day it fetched.
