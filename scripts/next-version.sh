@@ -1,15 +1,15 @@
 #!/bin/sh
 # Works out the version of the next release. Used by .github/workflows/release.yml.
 #
-#   scripts/next-version.sh            reads tags and commit messages from git
-#   scripts/next-version.sh bump       reads commit messages on stdin, prints major|minor|patch
+#   scripts/next-version.sh            reads tags and commit titles from git
+#   scripts/next-version.sh bump       reads commit titles on stdin, prints major|minor|patch
 #   scripts/next-version.sh next BUMP  reads tags on stdin, prints the next X.Y.Z
 #
 # Rules:
 #   - Releases are tagged vX.Y.Z. Other tags are ignored.
 #   - No release tag yet: the first version is 0.1.0, whatever the messages say.
 #   - Otherwise the latest tag is bumped by the strongest marker found in the
-#     commit messages since that tag (case-insensitive):
+#     commit titles since that tag (case-insensitive):
 #       [major] or #major  ->  X+1.0.0
 #       [minor] or #minor  ->  X.Y+1.0
 #       neither            ->  X.Y.Z+1
@@ -63,9 +63,10 @@ case "${1:-}" in
     "")
         cd "$(dirname "$0")/.."
         latest="$(git tag --list | latest_tag)"
-        # Every commit since the last release, not just the newest one: if two
-        # merges land close together and share a release, neither marker is lost.
-        bump="$(git log --format=%B ${latest:+"$latest..HEAD"} | bump_from_messages)"
+        # Every commit subject since the last release, not bodies: mentioning
+        # [minor] or [major] in a PR description must not trigger a bump, while
+        # two merges sharing a release keep the strongest marker from their titles.
+        bump="$(git log --format=%s ${latest:+"$latest..HEAD"} | bump_from_messages)"
         git tag --list | next_from_tags "$bump"
         ;;
     *)

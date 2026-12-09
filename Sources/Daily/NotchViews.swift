@@ -2,27 +2,22 @@ import AppKit
 import DailyCore
 import SwiftUI
 
-/// Everything drawn in the panel: a black shape that grows out of the notch,
+/// Everything drawn in the panel: a black shape that grows out of the notch
+/// (or a rounded floating popover under the menu bar icon in Menu Bar mode),
 /// with the current mode's content inside.
 struct NotchRootView: View {
     @ObservedObject var model: NotchModel
 
     var body: some View {
-        let size = model.mode == .hidden
-            ? CGSize(width: model.geometry.notchWidth, height: model.geometry.notchHeight)
-            : NotchLayout.size(for: model.mode, model: model)
-        let shape = NotchShape(radius: NotchLayout.cornerRadius(for: model.mode))
-        ZStack(alignment: .top) {
-            if model.mode != .hidden || model.geometry.hasNotch {
-                shape.fill(Color.black)
+        Group {
+            if model.placement == .menuBar {
+                menuBarBody
+            } else {
+                notchBody
             }
-            content
-                .transition(.opacity.animation(.easeOut(duration: 0.15)))
         }
-        .frame(width: size.width, height: size.height, alignment: .top)
-        .clipShape(shape)
         .id(model.renderToken)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: model.placement == .menuBar ? .topTrailing : .top)
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.mode)
         // List and Cards are different sizes: the shape springs between them as it
         // does between modes, and when the "Showing …" line comes or goes.
@@ -33,6 +28,39 @@ struct NotchRootView: View {
             return .handled
         })
         .contextMenu { NotchMenu(model: model) }
+    }
+
+    private var notchBody: some View {
+        let size = model.mode == .hidden
+            ? CGSize(width: model.geometry.notchWidth, height: model.geometry.notchHeight)
+            : NotchLayout.size(for: model.mode, model: model)
+        let shape = NotchShape(radius: NotchLayout.cornerRadius(for: model.mode, placement: .notch))
+        return ZStack(alignment: .top) {
+            if model.mode != .hidden || model.geometry.hasNotch {
+                shape.fill(Color.black)
+            }
+            content
+                .transition(.opacity.animation(.easeOut(duration: 0.15)))
+        }
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .clipShape(shape)
+    }
+
+    @ViewBuilder
+    private var menuBarBody: some View {
+        if model.mode == .peek || model.mode == .expanded {
+            let size = NotchLayout.size(for: model.mode, model: model)
+            let radius = NotchLayout.cornerRadius(for: model.mode, placement: .menuBar)
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            ZStack(alignment: .top) {
+                shape.fill(Color.black)
+                content
+                    .transition(.opacity.animation(.easeOut(duration: 0.15)))
+            }
+            .frame(width: size.width, height: size.height, alignment: .top)
+            .clipShape(shape)
+            .overlay(shape.stroke(Theme.border, lineWidth: 1))
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -48,8 +76,8 @@ struct NotchRootView: View {
     }
 }
 
-/// Right-click anywhere on it. The app has no Dock icon or menu bar item, so
-/// this is where Quit lives.
+/// Right-click anywhere on the panel (or on the menu bar icon in Menu Bar mode).
+/// The app has no Dock icon, so this is where Quit lives.
 struct NotchMenu: View {
     @ObservedObject var model: NotchModel
 
@@ -59,13 +87,16 @@ struct NotchMenu: View {
             Button("Open \(DayFormat.weekday(day.date)) on the blog") { model.open(day.url) }
         }
         Toggle("Open at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.setEnabled($0) }))
+        Button(model.movePlacementTitle) {
+            model.setPlacement(model.placement == .menuBar ? .notch : .menuBar)
+        }
         Divider()
-        Button("About \(Product.name)") { AboutAndFeedback.showAbout() }
+        Button("About \(Product.name)") { model.showAbout() }
         if let updates = model.updates, updates.isRunning {
-            UpdatesMenuItem(updates: updates)
+            UpdatesMenuItem(model: model, updates: updates)
         }
         if Product.repository != nil {
-            Button("Report a bug…") { AboutAndFeedback.reportBug(hasNotch: model.geometry.hasNotch) }
+            Button("Report a bug…") { model.reportBug() }
         }
         Divider()
         Button("Quit \(Product.name)") { NSApp.terminate(nil) }
@@ -75,10 +106,11 @@ struct NotchMenu: View {
 /// "Check for updates…", or "Update to X…" once a scheduled check has found
 /// a version it's waiting to show.
 struct UpdatesMenuItem: View {
+    let model: NotchModel
     @ObservedObject var updates: Updates
 
     var body: some View {
-        Button(updates.waiting.map { "Update to \($0)…" } ?? "Check for updates…") { updates.checkForUpdates() }
+        Button(updates.waiting.map { "Update to \($0)…" } ?? "Check for updates…") { model.checkForUpdates() }
     }
 }
 
@@ -149,12 +181,14 @@ struct PeekView: View {
             HStack {
                 Text("DAILY · TOP STORY").kerning(0.6)
                 Spacer()
-                Text("+\(day.count - 1) more").font(Theme.body(12))
+                if day.count > 1 {
+                    Text("+\(day.count - 1) more").font(Theme.body(12))
+                }
             }
             .font(Theme.body(12, .semibold))
             .foregroundStyle(Theme.muted)
 
-            if let top = day.topStory {
+            if let top = day.topStory ?? day.cards.first {
                 // At most 4 lines, then "…". The same room above the buttons at any length.
                 ItemRow(model: model, item: top.item, colour: top.section.shades.first ?? "#8B949E")
                     .lineLimit(4)
@@ -184,7 +218,7 @@ struct PeekView: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 22)
-        .padding(.top, model.geometry.notchHeight + 10)
+        .padding(.top, model.topInset + 10)
         .padding(.bottom, 16)
     }
 }
@@ -199,7 +233,7 @@ struct ExpandedView: View {
     var body: some View {
         VStack(spacing: 0) {
             DayNav(model: model, feed: feed)
-                .padding(.top, model.geometry.notchHeight + NotchLayout.Cards.navTop)
+                .padding(.top, model.topInset + NotchLayout.Cards.navTop)
                 .padding(.bottom, NotchLayout.Cards.navBottom)
             switch model.viewMode {
             case .list: DailyList(model: model, day: day)
@@ -515,11 +549,15 @@ struct ItemRow: View {
 }
 
 /// Text with `backticks` shown as code, the one formatting Daily allows.
+/// An unmatched trailing backtick is kept literally in the base font.
 func styled(_ text: String, font: Font, code: Font) -> AttributedString {
+    let parts = text.split(separator: "`", omittingEmptySubsequences: false)
+    let hasUnmatched = parts.count.isMultiple(of: 2)
     var out = AttributedString()
-    for (index, part) in text.split(separator: "`", omittingEmptySubsequences: false).enumerated() {
-        var run = AttributedString(String(part))
-        run.font = index % 2 == 1 ? code : font
+    for (index, part) in parts.enumerated() {
+        let isTrailingUnmatched = hasUnmatched && index == parts.count - 1
+        var run = AttributedString(isTrailingUnmatched ? "`" + part : String(part))
+        run.font = (!isTrailingUnmatched && index % 2 == 1) ? code : font
         out += run
     }
     return out
@@ -711,8 +749,7 @@ struct Poster: View {
                     .lineSpacing(titleLeading)
                     .fixedSize(horizontal: false, vertical: true)
                 if let gist = card.item.gist {
-                    Text(gist)
-                        .font(Theme.body(gistSize, .regular))
+                    Text(styled(gist, font: Theme.body(gistSize, .regular), code: .system(size: gistSize - 1, design: .monospaced)))
                         .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.88))
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
@@ -736,8 +773,7 @@ struct Poster: View {
             Spacer(minLength: 12)
 
             if let gist = card.item.gist {
-                Text(gist)
-                    .font(Theme.body(15, .bold))
+                Text(styled(gist, font: Theme.body(15, .bold), code: .system(size: 14, weight: .bold, design: .monospaced)))
                     .kerning(-0.3)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)

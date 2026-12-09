@@ -1,0 +1,154 @@
+import AppKit
+import DailyCore
+
+/// The menu bar status item shown in Menu Bar mode (when another app occupies
+/// the notch or the user chooses "Move to Menu Bar").
+///
+/// Renders a colourless template 4-square glyph matching the app icon's motif,
+/// plus the unread story count beside it while today's edition is unread.
+/// Left-click toggles the expanded popover; right-click opens the standard menu.
+@MainActor
+final class MenuBarStatusItem: NSObject {
+    private let model: NotchModel
+    private var statusItem: NSStatusItem?
+
+    /// Template image of four rounded squares: adapts automatically to light and dark menu bars.
+    private static let glyphImage: NSImage = {
+        let size = NSSize(width: 22, height: 14)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.labelColor.setFill()
+            let square: CGFloat = 4
+            let gap: CGFloat = 2
+            let totalWidth = 4 * square + 3 * gap
+            let startX = (rect.width - totalWidth) / 2
+            let y = (rect.height - square) / 2
+            for index in 0..<4 {
+                let frame = NSRect(x: startX + CGFloat(index) * (square + gap), y: y, width: square, height: square)
+                NSBezierPath(roundedRect: frame, xRadius: 1.1, yRadius: 1.1).fill()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+
+    init(model: NotchModel) {
+        self.model = model
+    }
+
+    func setVisible(_ visible: Bool) {
+        if visible {
+            if statusItem == nil {
+                let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+                if let button = item.button {
+                    button.image = Self.glyphImage
+                    button.target = self
+                    button.action = #selector(buttonClicked(_:))
+                    button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+                }
+                statusItem = item
+            }
+            update()
+        } else if let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
+        }
+    }
+
+    func update() {
+        guard let button = statusItem?.button else { return }
+        button.image = Self.glyphImage
+        if model.isUnread, let day = model.feed?.latest, day.count > 0 {
+            let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+            button.attributedTitle = NSAttributedString(
+                string: " \(day.count)",
+                attributes: [.font: font]
+            )
+            button.imagePosition = .imageLeading
+            button.setAccessibilityLabel("\(Product.name), \(day.count) unread stories")
+        } else {
+            button.title = ""
+            button.imagePosition = .imageOnly
+            button.setAccessibilityLabel("\(Product.name)")
+        }
+    }
+
+    /// True if `window` is the status item's own menu bar button window.
+    func owns(_ window: NSWindow) -> Bool {
+        statusItem?.button?.window === window
+    }
+
+    /// Screen rectangle of the status item button and its display, for anchoring the popover.
+    func anchorRect() -> (rect: NSRect, screen: NSScreen)? {
+        guard let button = statusItem?.button,
+              let window = button.window,
+              let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first
+        else { return nil }
+        let inWindow = button.convert(button.bounds, to: nil)
+        return (window.convertToScreen(inWindow), screen)
+    }
+
+    @objc private func buttonClicked(_ sender: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        let isRightClick = event?.type == .rightMouseUp
+            || (event?.type == .leftMouseUp && event?.modifierFlags.contains(.control) == true)
+        if isRightClick {
+            openContextMenu(from: sender)
+            return
+        }
+        if model.mode == .expanded {
+            model.collapse()
+        } else {
+            model.expand()
+        }
+    }
+
+    private func openContextMenu(from button: NSStatusBarButton) {
+        guard let statusItem else { return }
+        let menu = buildMenu()
+        statusItem.menu = menu
+        button.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    private func buildMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(makeItem("Check for news now", action: #selector(refreshNow)))
+        if let day = model.day {
+            menu.addItem(makeItem("Open \(DayFormat.weekday(day.date)) on the blog", action: #selector(openDayOnBlog)))
+        }
+        let login = makeItem("Open at login", action: #selector(toggleLoginItem))
+        login.state = LoginItem.isEnabled ? .on : .off
+        menu.addItem(login)
+        menu.addItem(makeItem(model.movePlacementTitle, action: #selector(togglePlacement)))
+
+        menu.addItem(.separator())
+        menu.addItem(makeItem("About \(Product.name)", action: #selector(showAbout)))
+        if let updates = model.updates, updates.isRunning {
+            let title = updates.waiting.map { "Update to \($0)…" } ?? "Check for updates…"
+            menu.addItem(makeItem(title, action: #selector(checkForUpdates)))
+        }
+        if Product.repository != nil {
+            menu.addItem(makeItem("Report a bug…", action: #selector(reportBug)))
+        }
+
+        menu.addItem(.separator())
+        menu.addItem(makeItem("Quit \(Product.name)", action: #selector(quitApp)))
+        return menu
+    }
+
+    private func makeItem(_ title: String, action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    @objc private func refreshNow() { Task { await model.refresh() } }
+    @objc private func openDayOnBlog() { if let day = model.day { model.open(day.url) } }
+    @objc private func toggleLoginItem() { LoginItem.setEnabled(!LoginItem.isEnabled) }
+    @objc private func togglePlacement() { model.setPlacement(model.placement == .menuBar ? .notch : .menuBar) }
+    @objc private func showAbout() { model.showAbout() }
+    @objc private func checkForUpdates() { model.checkForUpdates() }
+    @objc private func reportBug() { model.reportBug() }
+    @objc private func quitApp() { NSApp.terminate(nil) }
+}

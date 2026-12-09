@@ -38,18 +38,22 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
 final class NotchController {
     private let model: NotchModel
     private let panel = NotchPanel()
+    private let statusItem: MenuBarStatusItem
     private var screen: NSScreen?
-    private var monitors: [Any] = []
+    private var localInputMonitor: Any?
+    private var outsideClickMonitors: [Any] = []
+    private var mouseMoveMonitors: [Any] = []
     private var cancellables: Set<AnyCancellable> = []
     private var scrollPager = ScrollPager()
     private enum InnerScrollState { case inactive, deciding, active, paging }
     private var innerScrollState: InnerScrollState = .inactive
-    private var shrinkWork: DispatchWorkItem?
-    private var rebuildWork: DispatchWorkItem?
+    private var shrinkTimer: Timer?
+    private var rebuildTimer: Timer?
     private var debugHooks: DebugHooks?
 
     init(model: NotchModel) {
         self.model = model
+        self.statusItem = MenuBarStatusItem(model: model)
         let hosting = FirstMouseHostingView(rootView: NotchRootView(model: model))
         hosting.sizingOptions = []
         panel.contentView = hosting
@@ -60,7 +64,10 @@ final class NotchController {
             return self.frame(for: self.model.mode).insetBy(dx: -4, dy: -4).contains(NSEvent.mouseLocation)
         }
 
-        reposition()
+        resolveScreen()
+        let competing = screen.flatMap { Self.competingNotchOwner(on: $0, geometry: model.geometry) }
+        model.resolveInitialPlacement(hasNotch: model.geometry.hasNotch, competingNotchOwner: competing)
+        applyPlacement(model.placement)
         panel.orderFrontRegardless()
 
         model.$state
@@ -68,9 +75,27 @@ final class NotchController {
             .removeDuplicates()
             .sink { [weak self] mode in self?.apply(mode) }
             .store(in: &cancellables)
+        model.$state
+            .map(\.phase)
+            .removeDuplicates()
+            .sink { [weak self] phase in self?.updateMonitors(for: phase) }
+            .store(in: &cancellables)
+        model.$state
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.statusItem.update() }
+            .store(in: &cancellables)
+        model.$placement
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] placement in self?.applyPlacement(placement) }
+            .store(in: &cancellables)
         // Open, the panel is List-sized or card-sized, and a little taller while the
-        // "Showing …" line is up. `@Published` sends before it stores, so the size
-        // comes from the values sent, not from the model.
+        // "Showing …" line is up. `@Published` sends in `willSet` (before storing);
+        // resizing the panel synchronously inside `willSet` triggers `NSHostingView`
+        // layout while the old value is still stored, which consumes SwiftUI's
+        // pending redraw and leaves Cards -> List stuck until a second click.
+        // `.receive(on: DispatchQueue.main)` runs after the new values are stored.
         Publishers.CombineLatest3(model.$state, model.$viewMode, model.$waitingStatus.map { $0 != nil })
             .map { [unowned model] state, viewMode, waiting -> CGSize? in
                 guard state.mode == .expanded else { return nil }
@@ -78,9 +103,10 @@ final class NotchController {
             }
             .removeDuplicates()
             .dropFirst()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] size in
-                guard let self, let size else { return }
-                self.fit(size) { self.model.mode == .expanded }
+                guard let self, size != nil, self.model.mode == .expanded else { return }
+                self.fit(NotchLayout.size(for: .expanded, model: self.model)) { [weak self] in self?.model.mode == .expanded }
             }
             .store(in: &cancellables)
         Publishers.CombineLatest(
@@ -93,7 +119,7 @@ final class NotchController {
             self?.innerScrollState = .inactive
         }
         .store(in: &cancellables)
-        installMonitors()
+        installLocalInputMonitor()
         debugHooks = DebugHooks.installIfEnabled(model: model, panel: panel)
 
         // An animation that starts while the panel isn't visible yet (just after
@@ -111,14 +137,32 @@ final class NotchController {
             .store(in: &cancellables)
     }
 
-    /// Moves to the notched screen (or the main one) and fits the current mode.
+    /// Moves to the notched screen (or the primary one) and fits the current mode.
     func reposition() {
-        shrinkWork?.cancel()
-        shrinkWork = nil
-        screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens.first
-        guard let screen else { return }
-        model.geometry = NotchGeometry.of(screen)
-        panel.setFrame(frame(for: model.mode), display: true)
+        shrinkTimer?.invalidate()
+        shrinkTimer = nil
+        resolveScreen()
+        guard screen != nil else { return }
+        if model.placement == .menuBar && model.mode != .peek && model.mode != .expanded {
+            panel.setFrame(frame(for: CGSize(width: 1, height: 1)), display: false)
+        } else {
+            panel.setFrame(frame(for: model.mode), display: true)
+        }
+    }
+
+    private func resolveScreen() {
+        screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.screens.first ?? NSScreen.main
+        if let screen {
+            model.geometry = NotchGeometry.of(screen)
+        }
+    }
+
+    private func applyPlacement(_ placement: Placement) {
+        statusItem.setVisible(placement == .menuBar)
+        reposition()
+        apply(model.mode)
+        updateMonitors(for: model.state.phase)
+        model.renderToken += 1
     }
 
     private func frame(for mode: NotchModel.Mode) -> NSRect {
@@ -126,36 +170,131 @@ final class NotchController {
     }
 
     private func frame(for size: CGSize) -> NSRect {
+        if model.placement == .menuBar {
+            if let anchor = statusItem.anchorRect() {
+                let visible = anchor.screen.visibleFrame
+                let margin: CGFloat = 12
+                let preferredX = anchor.rect.midX - size.width / 2
+                let x = min(max(preferredX, visible.minX + margin), visible.maxX - size.width - margin)
+                let topY = min(anchor.rect.minY, visible.maxY) - 6
+                return NSRect(x: x, y: topY - size.height, width: size.width, height: size.height)
+            }
+            guard let screen else { return .zero }
+            let visible = screen.visibleFrame
+            return NSRect(x: visible.maxX - size.width - 12, y: visible.maxY - 6 - size.height, width: size.width, height: size.height)
+        }
         guard let screen else { return .zero }
         return NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height)
     }
 
+    /// One-shot check at launch for whether another app already has a notch-sized
+    /// window sitting over the physical notch. Uses `CGWindowListCopyWindowInfo`,
+    /// which needs no Screen Recording or Accessibility permission.
+    private static func competingNotchOwner(on screen: NSScreen, geometry: NotchGeometry) -> String? {
+        guard geometry.hasNotch else { return nil }
+        guard let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        let screenNotch = NotchConflict.ScreenNotch(
+            screenX: screen.frame.minX,
+            screenY: primaryHeight - screen.frame.maxY,
+            screenWidth: screen.frame.width,
+            notchWidth: geometry.notchWidth,
+            notchHeight: geometry.notchHeight
+        )
+        let windows: [NotchConflict.Window] = list.compactMap { entry in
+            guard let pid = entry[kCGWindowOwnerPID as String] as? Int32,
+                  let owner = entry[kCGWindowOwnerName as String] as? String,
+                  let layer = entry[kCGWindowLayer as String] as? Int,
+                  let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: boundsDict)
+            else { return nil }
+            return NotchConflict.Window(
+                ownerPID: pid,
+                ownerName: owner,
+                layer: layer,
+                x: rect.origin.x,
+                y: rect.origin.y,
+                width: rect.width,
+                height: rect.height
+            )
+        }
+        return NotchConflict.competingOwner(
+            in: windows,
+            notch: screenNotch,
+            ignoringPID: ProcessInfo.processInfo.processIdentifier
+        )
+    }
+
     private func apply(_ mode: NotchModel.Mode) {
-        if debugHooks != nil { DebugHooks.log("apply \(mode) visible=\(panel.occlusionState.contains(.visible))") }
-        shrinkWork?.cancel()
-        shrinkWork = nil
-        rebuildWork?.cancel()
-        rebuildWork = nil
+        if debugHooks != nil { DebugHooks.log("apply \(mode) placement=\(model.placement.rawValue) visible=\(panel.occlusionState.contains(.visible))") }
+        shrinkTimer?.invalidate()
+        shrinkTimer = nil
+        rebuildTimer?.invalidate()
+        rebuildTimer = nil
         if mode != .expanded {
             scrollPager.reset()
             innerScrollState = .inactive
         }
 
-        // Open, the size subscription fits the panel: it has the new state's day.
+        if model.placement == .menuBar {
+            let showPanel = mode == .peek || mode == .expanded
+            panel.ignoresMouseEvents = !showPanel
+            panel.hasShadow = showPanel
+            if !showPanel {
+                // Keep the panel ordered in (transparent and click-through) so
+                // `panel.isOnActiveSpace` still suppresses peeks in full-screen apps.
+                panel.alphaValue = 0
+                panel.setFrame(frame(for: CGSize(width: 1, height: 1)), display: false)
+                if panel.isKeyWindow { panel.resignKey() }
+                return
+            }
+            if mode != .expanded {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.model.mode == mode, self.model.placement == .menuBar else { return }
+                    self.fit(NotchLayout.size(for: mode, model: self.model)) { [weak self] in
+                        self?.model.mode == mode && self?.model.placement == .menuBar
+                    }
+                    self.panel.alphaValue = 1
+                    self.panel.orderFrontRegardless()
+                }
+            } else {
+                // Fit immediately on the next tick via the expanded size publisher or now if unchanged.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.model.mode == .expanded, self.model.placement == .menuBar else { return }
+                    self.fit(NotchLayout.size(for: .expanded, model: self.model)) { [weak self] in
+                        self?.model.mode == .expanded && self?.model.placement == .menuBar
+                    }
+                    self.panel.alphaValue = 1
+                    self.panel.orderFrontRegardless()
+                    self.panel.makeKey()
+                }
+            }
+            scheduleRebuild(for: mode)
+            return
+        }
+
+        panel.hasShadow = false
+        panel.alphaValue = 1
+        // Open, the size subscription fits the panel. For other modes, defer `fit`
+        // out of `@Published`'s `willSet` so the new `state` (and `feed` on first
+        // launch peek) is stored before `panel.setFrame` triggers `NSHostingView` layout.
+        // `.common` RunLoop modes ensure the fit still runs if a modal alert
+        // (e.g. Sparkle's "You're up to date!") starts immediately after collapsing.
         if mode != .expanded {
-            fit(NotchLayout.size(for: mode, model: model)) { [weak self] in self?.model.mode == mode }
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.model.mode == mode else { return }
+                    self.fit(NotchLayout.size(for: mode, model: self.model)) { [weak self] in self?.model.mode == mode }
+                }
+            }
         }
         // Safeguard: SwiftUI's animation clock doesn't always run for this panel
         // (just after it appears, or right after it becomes visible), and a stalled
         // animation stays on its first frame. Once the animation should be done,
         // rebuild the views at the final state. If it ran normally, nothing changes.
-        let rebuild = DispatchWorkItem { [weak self] in
-            guard let self, self.model.mode == mode else { return }
-            self.rebuildWork = nil
-            self.model.renderToken += 1
-        }
-        rebuildWork = rebuild
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: rebuild)
+        scheduleRebuild(for: mode)
         // Hidden, it's only the notch: let clicks fall through to the menu bar.
         panel.ignoresMouseEvents = mode == .hidden
         if mode == .expanded {
@@ -165,62 +304,127 @@ final class NotchController {
         }
     }
 
+    /// Runs in `.common` RunLoop modes so collapsing still finishes cleanly even
+    /// while a modal alert (`NSAlert.runModal`, e.g. Sparkle's "You're up to date!")
+    /// holds the run loop in `.modalPanel` mode.
+    private func scheduleRebuild(for mode: NotchModel.Mode) {
+        rebuildTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.5, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.model.mode == mode else { return }
+                self.rebuildTimer = nil
+                self.model.renderToken += 1
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        rebuildTimer = timer
+    }
+
     /// Fits the panel to `target` without clipping the shape as it animates: first
     /// the panel takes room for both the old and new shape (wider from the peek to
     /// Cards, for instance, before it narrows), and once the animation is done it
     /// fits the new shape, if `stillCurrent` holds.
     private func fit(_ target: CGSize, stillCurrent: @escaping () -> Bool) {
-        shrinkWork?.cancel()
-        shrinkWork = nil
+        shrinkTimer?.invalidate()
+        shrinkTimer = nil
         let room = CGSize(width: max(target.width, panel.frame.width), height: max(target.height, panel.frame.height))
         if debugHooks != nil { DebugHooks.log("fit \(Int(target.width))x\(Int(target.height)) from \(Int(panel.frame.width))x\(Int(panel.frame.height))") }
         if room != panel.frame.size {
             panel.setFrame(frame(for: room), display: true)
         }
         if room != target {
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, stillCurrent() else { return }
-                self.shrinkWork = nil
-                self.panel.setFrame(self.frame(for: self.model.mode), display: true)
-                if self.debugHooks != nil { DebugHooks.log("fitted \(Int(self.panel.frame.width))x\(Int(self.panel.frame.height))") }
+            let timer = Timer(timeInterval: 0.4, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, stillCurrent() else { return }
+                    self.shrinkTimer = nil
+                    self.panel.setFrame(self.frame(for: self.model.mode), display: true)
+                    if self.debugHooks != nil { DebugHooks.log("fitted \(Int(self.panel.frame.width))x\(Int(self.panel.frame.height))") }
+                }
             }
-            shrinkWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+            RunLoop.main.add(timer, forMode: .common)
+            shrinkTimer = timer
         }
     }
 
-    private func installMonitors() {
-        // Hovering the notch shows the pill, and moving off it hides it again.
-        // A global monitor for moves that go to other apps (while hidden the
-        // panel lets mouse events through), and a local one for moves over the
-        // panel itself. Mouse monitors need no Accessibility permission.
-        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
-            MainActor.assumeIsolated { self?.mouseMoved() }
-        }) { monitors.append(monitor) }
-        if let monitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] event in
-            MainActor.assumeIsolated { self?.mouseMoved() }
-            return event
-        }) { monitors.append(monitor) }
-
-        // A click anywhere else puts the pulled-down day away. Not the peek: for
-        // someone mid-task that would be their very next click, and they'd never
-        // see it. The peek goes on its own after a few seconds, or by its buttons.
-        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.model.mode == .expanded else { return }
-                self.model.collapse()
-            }
-        }) { monitors.append(monitor) }
-
+    private func installLocalInputMonitor() {
         // `handle` returns nil for an event it used up. Don't write this as
         // `self?.handle(event) ?? event`: that turns the nil back into the event,
         // which then reaches the panel, and macOS beeps at a key nothing took.
-        if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel], handler: { [weak self] event in
+        localInputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel], handler: { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self else { return event }
                 return self.handle(event)
             }
-        }) { monitors.append(monitor) }
+        })
+    }
+
+    /// Keeps global event monitors installed only for the phases that use them:
+    /// no click monitor while collapsed, and no mouse-move monitors while empty,
+    /// showing an unread pill, peeking before timer expiry, or expanded.
+    /// (Hidden still monitors mouse moves so hovering the notch reveals the pill.)
+    /// Takes `phase` directly because `@Published` sends in `willSet`, before
+    /// `model.state` has been updated.
+    private func updateMonitors(for phase: NotchState.Phase) {
+        // A click anywhere else puts the pulled-down day away — including clicks
+        // on our own secondary windows (Sparkle updates, About), while ignoring
+        // clicks on the panel itself, pop-up menus, and the menu bar status item.
+        // Not the peek: for someone mid-task that would be their very next click,
+        // and they'd never see it. The peek goes on its own after a few seconds,
+        // or by its buttons.
+        if phase == .expanded {
+            if outsideClickMonitors.isEmpty {
+                if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, self.model.mode == .expanded else { return }
+                        self.model.collapse()
+                    }
+                }) { outsideClickMonitors.append(monitor) }
+                if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
+                    MainActor.assumeIsolated {
+                        guard let self, self.model.mode == .expanded,
+                              let window = event.window,
+                              window !== self.panel,
+                              !self.statusItem.owns(window),
+                              window.level.rawValue < NSWindow.Level.popUpMenu.rawValue
+                        else { return }
+                        self.model.collapse()
+                    }
+                    return event
+                }) { outsideClickMonitors.append(monitor) }
+            }
+        } else if !outsideClickMonitors.isEmpty {
+            for monitor in outsideClickMonitors { NSEvent.removeMonitor(monitor) }
+            outsideClickMonitors.removeAll()
+        }
+
+        // Hovering the notch shows the pill, moving off a read pill hides it, and
+        // moving off an expired pointer-held peek collapses it. In Menu Bar mode
+        // there is no notch hover trigger, so idle uses zero mouse-move monitors.
+        let needsPointer: Bool
+        if model.placement == .menuBar {
+            needsPointer = phase == .peeking(awaitingPointerLeave: true)
+        } else {
+            switch phase {
+            case .hidden, .hoveredPill, .peeking(awaitingPointerLeave: true):
+                needsPointer = true
+            case .empty, .unreadPill, .peeking(awaitingPointerLeave: false), .expanded:
+                needsPointer = false
+            }
+        }
+        if needsPointer {
+            if mouseMoveMonitors.isEmpty {
+                if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
+                    MainActor.assumeIsolated { self?.mouseMoved() }
+                }) { mouseMoveMonitors.append(monitor) }
+                if let monitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] event in
+                    MainActor.assumeIsolated { self?.mouseMoved() }
+                    return event
+                }) { mouseMoveMonitors.append(monitor) }
+            }
+        } else if !mouseMoveMonitors.isEmpty {
+            for monitor in mouseMoveMonitors { NSEvent.removeMonitor(monitor) }
+            mouseMoveMonitors.removeAll()
+        }
     }
 
     /// Shows the pill when the pointer reaches the notch and hides it once the
@@ -232,11 +436,13 @@ final class NotchController {
         let point = NSEvent.mouseLocation
         switch model.mode {
         case .hidden:
+            guard model.placement == .notch else { return }
             let geometry = model.geometry
             let width = geometry.hasNotch ? geometry.notchWidth : NotchLayout.size(for: .pill, model: model).width
             let zone = NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - geometry.notchHeight, width: width, height: geometry.notchHeight)
             if zone.insetBy(dx: -4, dy: -2).contains(point) { model.hoverNotch() }
         case .pill:
+            guard model.placement == .notch else { return }
             if !frame(for: .pill).insetBy(dx: -8, dy: -8).contains(point) { model.leavePill() }
         case .peek:
             if !frame(for: .peek).insetBy(dx: -4, dy: -4).contains(point) { model.leavePeek() }
@@ -252,16 +458,23 @@ final class NotchController {
     /// Other keys do nothing, quietly: nothing in the panel takes typing, so
     /// passing them on would only make macOS beep. ⌘ shortcuts still go through.
     private func handle(_ event: NSEvent) -> NSEvent? {
-        guard model.mode == .expanded else { return event }
+        guard model.mode == .expanded, event.window === panel || event.window == nil else { return event }
         if event.type == .keyDown {
+            if event.modifierFlags.contains(.command) { return event }
+            if !event.modifierFlags.intersection([.control, .option]).isEmpty { return nil }
+            let chars = event.charactersIgnoringModifiers
+            let isNonASCII = chars?.unicodeScalars.contains(where: { !$0.isASCII }) == true
+            if chars?.lowercased() == "t" || (isNonASCII && event.keyCode == 17) {
+                model.showToday()
+                return nil
+            }
             switch event.keyCode {
             case 53: model.collapse() // Esc
             case 123: model.showOlderDay() // ←
             case 124: model.showNewerDay() // →
-            case 17: model.showToday() // T
             case 126: if model.viewMode == .cards { model.nextCard() } // ↑
             case 125: if model.viewMode == .cards { model.previousCard() } // ↓
-            default: if event.modifierFlags.contains(.command) { return event }
+            default: break
             }
             return nil
         }
@@ -270,7 +483,10 @@ final class NotchController {
         if shouldLetInnerScrollHandle(event, phase: phase) {
             return event
         }
-        switch scrollPager.handle(phase: phase, deltaY: event.scrollingDeltaY, time: ProcessInfo.processInfo.systemUptime) {
+        // Ignore predominantly horizontal deltas so sideways trackpad motion doesn't
+        // flip cards, while still letting `.began` reset the pager for the swipe.
+        let deltaY = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? 0 : event.scrollingDeltaY
+        switch scrollPager.handle(phase: phase, deltaY: deltaY, time: ProcessInfo.processInfo.systemUptime) {
         case .next: model.nextCard()
         case .previous: model.previousCard()
         case nil: break
@@ -380,10 +596,11 @@ enum NotchLayout {
 
     /// List: room for a day's paragraphs.
     static let listSize = CGSize(width: 680, height: 646)
+    static let menuBarListSize = CGSize(width: 680, height: 624)
 
     /// Cards: the panel hugs the poster, with the day nav's inset either side and
-    /// below it. From top to bottom: the notch, the day nav, the "Showing …" line
-    /// while today's edition waits, the poster, and the key hints.
+    /// below it. From top to bottom: the notch (or popover top inset), the day nav,
+    /// the "Showing …" line while today's edition waits, the poster, and the key hints.
     enum Cards {
         static let inset: CGFloat = 24
         static let navTop: CGFloat = 6
@@ -394,13 +611,13 @@ enum NotchLayout {
         static let keyHintHeight: CGFloat = 18
     }
 
-    static func expandedSize(viewMode: ViewMode, notchHeight: CGFloat, showsWaitingLine: Bool) -> CGSize {
+    static func expandedSize(viewMode: ViewMode, topInset: CGFloat, placement: Placement = .notch, showsWaitingLine: Bool) -> CGSize {
         switch viewMode {
         case .list:
-            return listSize
+            return placement == .menuBar ? menuBarListSize : listSize
         case .cards:
             let waiting = showsWaitingLine ? Cards.waitingLineHeight + Cards.spacing : 0
-            let height = notchHeight + Cards.navTop + Cards.navHeight + Cards.navBottom
+            let height = topInset + Cards.navTop + Cards.navHeight + Cards.navBottom
                 + waiting + Poster.size.height + Cards.spacing + Cards.keyHintHeight + Cards.inset
             return CGSize(width: Poster.size.width + 2 * Cards.inset, height: height)
         }
@@ -426,11 +643,14 @@ enum NotchLayout {
             // As tall as the top story needs, up to 4 lines (a longer one ends in "…").
             return CGSize(width: peekWidth, height: model.peekHeight)
         case .expanded:
-            return expandedSize(viewMode: viewMode, notchHeight: geometry.notchHeight, showsWaitingLine: showsWaitingLine)
+            return expandedSize(viewMode: viewMode, topInset: model.topInset, placement: model.placement, showsWaitingLine: showsWaitingLine)
         }
     }
 
-    static func cornerRadius(for mode: NotchModel.Mode) -> CGFloat {
+    static func cornerRadius(for mode: NotchModel.Mode, placement: Placement = .notch) -> CGFloat {
+        if placement == .menuBar {
+            return mode == .peek ? 18 : 20
+        }
         switch mode {
         case .hidden, .pill: return 12
         case .peek: return 24

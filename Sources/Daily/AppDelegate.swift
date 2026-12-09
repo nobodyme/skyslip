@@ -66,6 +66,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         })
     }
 
+    /// Re-opening the app from Spotlight or Applications while it's already
+    /// running opens the day's view — handy both for quick access and as an
+    /// escape hatch to right-click "Move to Menu Bar" if another app covers the notch.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        model.expand()
+        return false
+    }
+
     private func scheduleNextCheck() {
         timer?.invalidate()
         let now = model.now()
