@@ -73,6 +73,11 @@ final class MenuBarStatusItem: NSObject {
         }
     }
 
+    /// True if `window` is the status item's own menu bar button window.
+    func owns(_ window: NSWindow) -> Bool {
+        statusItem?.button?.window === window
+    }
+
     /// Screen rectangle of the status item button and its display, for anchoring the popover.
     func anchorRect() -> (rect: NSRect, screen: NSScreen)? {
         guard let button = statusItem?.button,
@@ -142,8 +147,8 @@ final class MenuBarStatusItem: NSObject {
     @objc private func openDayOnBlog() { if let day = model.day { model.open(day.url) } }
     @objc private func toggleLoginItem() { LoginItem.setEnabled(!LoginItem.isEnabled) }
     @objc private func togglePlacement() { model.setPlacement(model.placement == .menuBar ? .notch : .menuBar) }
-    @objc private func showAbout() { AboutAndFeedback.showAbout() }
-    @objc private func checkForUpdates() { model.updates?.checkForUpdates() }
-    @objc private func reportBug() { AboutAndFeedback.reportBug(hasNotch: model.geometry.hasNotch) }
+    @objc private func showAbout() { model.showAbout() }
+    @objc private func checkForUpdates() { model.checkForUpdates() }
+    @objc private func reportBug() { model.reportBug() }
     @objc private func quitApp() { NSApp.terminate(nil) }
 }

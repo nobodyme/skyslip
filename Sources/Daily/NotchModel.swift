@@ -235,6 +235,27 @@ final class NotchModel: ObservableObject {
         syncIdleRetry()
     }
 
+    /// Collapses the panel before opening Sparkle's dialog so the floating
+    /// notch (above the menu bar) never covers the update prompt.
+    func checkForUpdates() {
+        collapse()
+        updates?.checkForUpdates()
+    }
+
+    /// Collapses the panel before opening the standard About window so the
+    /// floating notch doesn't sit on top of it.
+    func showAbout() {
+        collapse()
+        AboutAndFeedback.showAbout()
+    }
+
+    /// Collapses the panel before opening the browser for a bug report,
+    /// matching `open(_:)`.
+    func reportBug() {
+        collapse()
+        AboutAndFeedback.reportBug(hasNotch: geometry.hasNotch)
+    }
+
     /// True if there was a card to move to.
     @discardableResult func nextCard() -> Bool { state.moveCard(by: 1) }
     @discardableResult func previousCard() -> Bool { state.moveCard(by: -1) }
