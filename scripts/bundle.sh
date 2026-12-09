@@ -41,10 +41,17 @@ cp Support/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Sparkle, for updates. ditto keeps the framework's symlinks. Keep
 # Installer.xpc so updates can replace the app from inside the App Sandbox;
 # Downloader.xpc isn't needed because the app already has network.client.
-mkdir -p "$APP/Contents/Frameworks"
-ditto "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
-rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
-install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/$EXECUTABLE"
+#
+# Place Sparkle.framework in Contents/SharedFrameworks rather than
+# Contents/Frameworks: releases <= 0.2.8 stripped XPCServices from
+# Contents/Frameworks/Sparkle.framework, and launchd caches a framework path's
+# XPC service list in memory for the current boot. Using SharedFrameworks gives
+# launchd a fresh path so in-place upgrades from <= 0.2.8 register Installer.xpc
+# immediately without requiring a reboot.
+mkdir -p "$APP/Contents/SharedFrameworks"
+ditto "$BIN/Sparkle.framework" "$APP/Contents/SharedFrameworks/Sparkle.framework"
+rm -rf "$APP/Contents/SharedFrameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
+install_name_tool -add_rpath @executable_path/../SharedFrameworks "$APP/Contents/MacOS/$EXECUTABLE"
 
 # Before signing: the signature covers Info.plist.
 PLIST="$APP/Contents/Info.plist"
@@ -69,7 +76,7 @@ else
 fi
 # Inside out: Sparkle's XPC service and helpers (unsandboxed so Installer.xpc
 # can replace the app bundle), then the framework, then the sandboxed app.
-SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+SPARKLE="$APP/Contents/SharedFrameworks/Sparkle.framework"
 codesign "$@" "$SPARKLE/Versions/B/XPCServices/Installer.xpc"
 codesign "$@" "$SPARKLE/Versions/B/Autoupdate"
 codesign "$@" "$SPARKLE/Versions/B/Updater.app"
