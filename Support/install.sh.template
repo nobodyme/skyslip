@@ -1,0 +1,76 @@
+#!/bin/sh
+# Installs @NAME@ @VERSION@ into Applications and opens it.
+#
+#   curl -fsSL @REPOSITORY@/releases/latest/download/install.sh | sh
+#
+# Each release attaches its own copy of this script, filled in by
+# scripts/install-script.sh from Support/install.sh.template. It downloads
+# the release's zip, checks it against the SHA-256 below, puts the app in
+# /Applications (or ~/Applications if you can't write there), replacing any
+# copy already there, and opens it. After that the app updates itself.
+#
+# Downloaded this way, the app carries no quarantine flag, so macOS opens it
+# without the "Open Anyway" step a browser download needs.
+
+# Everything is in main, called on the last line, so a download cut off
+# halfway runs nothing.
+main() {
+    set -eu
+
+    NAME='@NAME@'
+    VERSION='@VERSION@'
+    EXECUTABLE='@EXECUTABLE@'
+    MINIMUM_SYSTEM='@MINIMUM_SYSTEM@'
+    ZIP_URL='@ZIP_URL@'
+    ZIP_SHA256='@ZIP_SHA256@'
+
+    # Braces on a variable next to "…": in a UTF-8 locale sh would read the
+    # "…" as part of the name ("unbound variable").
+    say() { printf '%s\n' "$*"; }
+    fail() { printf '%s\n' "Couldn't install $NAME: $*" >&2; exit 1; }
+
+    [ "$(uname -s)" = Darwin ] || fail "it's a Mac app."
+    [ "$(id -u)" != 0 ] || fail "run it without sudo, so the app can update itself."
+    system="$(sw_vers -productVersion)"
+    [ "${system%%.*}" -ge "${MINIMUM_SYSTEM%%.*}" ] || fail "it needs macOS $MINIMUM_SYSTEM or later, and this Mac has $system."
+
+    if [ -w /Applications ]; then
+        destination=/Applications
+    else
+        destination="$HOME/Applications"
+        mkdir -p "$destination"
+    fi
+    app="$destination/$NAME.app"
+
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT INT TERM
+
+    say "Downloading ${NAME} ${VERSION}…"
+    curl -fsSL --proto-redir '=https' --tlsv1.2 -o "$work/app.zip" "$ZIP_URL" || fail "the download failed."
+    actual="$(shasum -a 256 "$work/app.zip" | cut -d ' ' -f 1)"
+    [ "$actual" = "$ZIP_SHA256" ] || fail "the download doesn't match its checksum."
+
+    # ditto, not unzip: it keeps the bundle's symlinks, which its signature covers.
+    ditto -x -k "$work/app.zip" "$work/unzipped"
+    [ -d "$work/unzipped/$NAME.app" ] || fail "the download has no $NAME.app."
+    codesign --verify --deep --strict "$work/unzipped/$NAME.app" 2>/dev/null || fail "the app's signature doesn't check out."
+
+    # Quit the copy being replaced, if it's running. Only that copy: a build
+    # running from elsewhere is left alone.
+    if pkill -f "^$app/Contents/MacOS/$EXECUTABLE" 2>/dev/null; then
+        tries=0
+        while pgrep -f "^$app/Contents/MacOS/$EXECUTABLE" > /dev/null && [ "$tries" -lt 50 ]; do
+            sleep 0.1
+            tries=$((tries + 1))
+        done
+    fi
+
+    rm -rf "$app"
+    mv "$work/unzipped/$NAME.app" "$app"
+    open "$app"
+
+    say "Installed $NAME $VERSION in $destination. It lives in the notch: right-click it for options."
+    say "It checks for updates once a day and installs them itself."
+}
+
+main "$@"

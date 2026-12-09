@@ -192,6 +192,7 @@ public struct NotchState: Equatable, Sendable {
 
     @discardableResult
     public mutating func open(_ url: URL) -> [Effect] {
+        guard url.isSafeHTTPS else { return [] }
         var effects = markRead()
         effects.append(.openURL(url))
         effects += transition(to: feed == nil ? .empty : .hidden)

@@ -61,6 +61,46 @@ jobs:
           lipo -archs "$APP/Contents/MacOS/Daily"
           lipo "$APP/Contents/MacOS/Daily" -verify_arch arm64 x86_64
           codesign --verify --deep --strict --verbose=2 "$APP"
+          # Write to files before grepping: piping into `grep -q` under
+          # `set -o pipefail` turns an early exit into SIGPIPE (141), which `!`
+          # would negate into a false pass. `strings -` scans all sections.
+          codesign -d --entitlements - --xml "$APP" > "$RUNNER_TEMP/entitlements.plist"
+          grep -Fq '<key>com.apple.security.app-sandbox</key>' "$RUNNER_TEMP/entitlements.plist"
+          strings - "$APP/Contents/MacOS/Daily" > "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'CGWindowListCreateImage' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_DEBUG' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_FEED_URL' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_UPDATES' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_UPDATE_FEED_URL' "$RUNNER_TEMP/daily.strings"
+
+      - name: Check the appcast
+        # With a throwaway key, the way a release signs its zip: the appcast is
+        # valid XML and its signature checks out.
+        run: |
+          APP="build/$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" Support/Info.plist).app"
+          WORK="$RUNNER_TEMP/appcast"
+          mkdir -p "$WORK"
+          ditto -c -k --keepParent "$APP" "$WORK/test.zip"
+          openssl genpkey -algorithm ed25519 -out "$WORK/key.pem"
+          KEY="$(openssl pkey -in "$WORK/key.pem" -outform DER | tail -c 32 | base64)"
+          SPARKLE_PRIVATE_KEY="$KEY" scripts/appcast.sh "$WORK/test.zip" 0.0.0 "$GITHUB_RUN_NUMBER" > "$WORK/appcast.xml"
+          xmllint --noout "$WORK/appcast.xml"
+          SIGNATURE="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' "$WORK/appcast.xml")"
+          printf '%s' "$KEY" | .build/artifacts/sparkle/Sparkle/bin/sign_update --verify "$WORK/test.zip" "$SIGNATURE" --ed-key-file -
+
+      - name: Check the install script
+        # The way a release writes it: valid sh, every placeholder filled in,
+        # and the checksum it checks the download against is the zip's. No
+        # variable runs straight into a non-ASCII character ("$VERSION…"): in
+        # a UTF-8 locale macOS sh reads that character as part of the name,
+        # and set -u stops the script on an "unbound variable". Write ${VERSION}.
+        run: |
+          WORK="$RUNNER_TEMP/appcast"
+          scripts/install-script.sh "$WORK/test.zip" 0.0.0 > "$WORK/install.sh"
+          sh -n "$WORK/install.sh"
+          perl -ne 'if (/\$[A-Za-z_]\w*[^\x00-\x7f]/) { print "$ARGV:$.: $_"; $bad = 1 } END { exit $bad }' "$WORK/install.sh"
+          ! grep -n '@[A-Z_]*@' "$WORK/install.sh"
+          grep -q "ZIP_SHA256='$(shasum -a 256 "$WORK/test.zip" | cut -d ' ' -f 1)'" "$WORK/install.sh"
 
       - name: Pack and check the disk image
         # Mounts the image and checks the app inside, as a release does.

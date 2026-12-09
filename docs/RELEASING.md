@@ -11,7 +11,8 @@ Every merge to `main` publishes a new [GitHub Release](https://github.com/nobody
 3. Builds the universal app (`scripts/bundle.sh`) with that version stamped into its `Info.plist`. The build number (`CFBundleVersion`) is the workflow's run number.
 4. Signs and notarizes it, if the signing secrets are set (see below).
 5. Packs it two ways: a disk image (`scripts/dmg.sh`) that people open and drag onto the Applications link inside, and a zip. The disk image is mounted and the app inside checked before it ships. With the signing secrets set, the disk image is signed and notarized too.
-6. Creates the tag `vX.Y.Z` and a release with four files: `SkySlip-X.Y.Z.dmg`, `SkySlip-X.Y.Z.zip` and a `.sha256` checksum for each.
+6. Writes `install.sh`, the Terminal install (`scripts/install-script.sh`, see below), and signs the zip for updates and writes `appcast.xml` (`scripts/appcast.sh`), if the updates key is set (see below).
+7. Creates the tag `vX.Y.Z` and a release with `SkySlip-X.Y.Z.dmg`, `SkySlip-X.Y.Z.zip`, a `.sha256` checksum for each, `install.sh` and `appcast.xml`.
 
 A push that only changes Markdown files, `docs/`, `LICENSE*` or `.gitignore` does not release. To release `main` anyway, run the **Release** workflow by hand from the Actions tab.
 
@@ -31,9 +32,9 @@ After that, the latest tag is bumped according to the commit titles since it:
 | `[minor]` or `#minor`     | minor | `0.3.1` → `0.4.0`  |
 | `[major]` or `#major`     | major | `0.3.1` → `1.0.0`  |
 
-PRs are squash-merged, so the commit title is the PR title. To force a minor or major release, put the marker in the PR title, for example `Add a settings pane [minor]`. Upper or lower case both work. Commit bodies are ignored so mentioning `[major]` or `[minor]` in a PR description cannot trigger an accidental bump.
+Feature PRs are squash-merged into `dev`, so each commit's title is its PR title. To force a minor or major release, put the marker in the PR title, for example `Add a settings pane [minor]`. Upper or lower case both work. Commit bodies are ignored so mentioning `[major]` or `[minor]` in a PR description cannot trigger an accidental bump.
 
-If several commits are released together, the strongest marker among them wins.
+When releasing, merge `dev` into `main` with a **merge commit** (not a squash) so `scripts/next-version.sh` still sees every PR's commit title since the last tag. If several commits are released together, the strongest marker among them wins.
 
 To check what the next version would be, from a clone with tags fetched:
 
@@ -65,7 +66,59 @@ With the secrets set, the workflow imports the certificate into a temporary keyc
 
 Notarizing twice adds a few minutes to a signed release. Ad-hoc releases leave the disk image unsigned: an ad-hoc signature on it wouldn't get it past Gatekeeper, so it relies on the app's own signature.
 
+## Updates
+
+Installed copies update themselves with [Sparkle](https://sparkle-project.org). Once a day they fetch
+
+```
+https://github.com/nobodyme/skyslip/releases/latest/download/appcast.xml
+```
+
+GitHub always serves that link from the newest release, so each release only lists itself. The appcast gives the new version, its build number (Sparkle compares `CFBundleVersion`, the workflow's run number) and the zip's URL and EdDSA signature. The app downloads the zip, refuses it unless the signature matches `SUPublicEDKey` in `Support/Info.plist`, and silently swaps and relaunches once the panel is closed and the Mac is idle for 5 minutes or locked (falling back to install on quit).
+
+The signing key is free and has nothing to do with Apple: it's an ed25519 key pair made by Sparkle's `generate_keys`. Set it up once:
+
+```sh
+swift build                                        # fetches Sparkle and its tools
+.build/artifacts/sparkle/Sparkle/bin/generate_keys # makes the key in your login keychain and prints the public key
+```
+
+1. Put the printed public key in `SUPublicEDKey` in `Support/Info.plist`.
+2. Export the private key and add it as the `SPARKLE_PRIVATE_KEY` repository secret:
+
+   ```sh
+   .build/artifacts/sparkle/Sparkle/bin/generate_keys -x sparkle-private-key.txt
+   gh secret set SPARKLE_PRIVATE_KEY < sparkle-private-key.txt
+   rm sparkle-private-key.txt
+   ```
+
+Keep the key in your keychain (or another safe place): every future update must be signed with it. If it's lost, installed copies can't update any more and people have to download the app again by hand.
+
+Without `SPARKLE_PRIVATE_KEY` a release has no `appcast.xml` and the run shows a warning. Since installed copies always read the latest release's appcast, they won't see an update until a release that has one.
+
+Ad-hoc signed builds are signed without the hardened runtime: under it macOS only loads frameworks from the same team, and an ad-hoc signature has no team, so the app couldn't load Sparkle. Developer ID builds keep the hardened runtime, which notarization needs.
+
 ## Installing from a release
+
+From Terminal:
+
+```sh
+curl -fsSL https://github.com/nobodyme/skyslip/releases/latest/download/install.sh | sh
+```
+
+Each release attaches its own `install.sh`: `scripts/install-script.sh` fills in `Support/install.sh.template` with the product name, the version, the zip's URL and the zip's SHA-256. The script downloads the zip, refuses it unless the checksum and the app's code signature check out, quits a copy running from the same place, puts the app in `/Applications` (or `~/Applications` if `/Applications` isn't writable) and opens it. It refuses to run as root, so the app stays owned by the user and Sparkle can replace it without a password.
+
+Why there's no **Open Anyway** step: Gatekeeper only checks files that carry the `com.apple.quarantine` flag, which browsers, Mail and AirDrop add to what they download. `curl` doesn't add it, and when Sparkle updates the sandboxed app, its unsandboxed `Installer.xpc` / `Autoupdate` helper verifies the EdDSA signature and clears `com.apple.quarantine` before replacing the bundle. So an ad-hoc signed app installed this way opens without asking, and so do its updates. This trusts the download instead of Apple's malware scan, which is why the script checks the checksum and Sparkle checks the EdDSA signature.
+
+To test the script without a release, serve a zip and the script from your Mac (`ZIP_URL` points the script at it):
+
+```sh
+ZIP_URL=http://127.0.0.1:8000/SkySlip-X.Y.Z.zip scripts/install-script.sh dist/SkySlip-X.Y.Z.zip X.Y.Z > dist/install.sh
+(cd dist && python3 -m http.server 8000 --bind 127.0.0.1) &
+curl -fsSL http://127.0.0.1:8000/install.sh | sh
+```
+
+Or by hand:
 
 1. Download `SkySlip-X.Y.Z.dmg` from the [latest release](https://github.com/nobodyme/skyslip/releases/latest).
 2. Open it and drag `SkySlip` onto `Applications`. (Or download the zip, unzip it and move `SkySlip.app` to Applications.)

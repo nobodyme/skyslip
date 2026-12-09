@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import DailyCore
 import SwiftUI
@@ -34,25 +35,48 @@ enum Snapshot {
         let today = feed.latest.cards
         let last = today.count - 1
         let builders = today.firstIndex { $0.section.heading == "Builders" } ?? 0
+        let firstPrompt = today.firstIndex { $0.item.isPrompt } ?? last
         let oldest = feed.days.count - 1
-        // name, mode, view, card, day, unread, a prompt just copied, the List's end
-        let shots: [(String, NotchModel.Mode, ViewMode, Int, Int, Bool, Bool, Bool)] = [
-            ("1-pill-unread", .pill, .cards, 0, 0, true, false, false),
-            ("1b-pill-read-hover", .pill, .cards, 0, 0, false, false, false),
-            ("2-peek", .peek, .cards, 0, 0, true, false, false),
-            ("3a-list", .expanded, .list, 0, 0, false, false, false),
-            ("3a2-list-prompts", .expanded, .list, 0, 0, false, false, true),
-            ("3a3-list-prompt-copied", .expanded, .list, 0, 0, false, true, true),
-            ("3b-cards-top-story", .expanded, .cards, 0, 0, false, false, false),
-            ("3c-cards-builders", .expanded, .cards, builders, 0, false, false, false),
-            ("3d-cards-prompt", .expanded, .cards, last, 0, false, false, false),
-            ("3d2-cards-prompt-copied", .expanded, .cards, last, 0, false, true, false),
-            ("4a-list-yesterday", .expanded, .list, 0, 1, false, false, false),
-            ("4b-cards-oldest-day", .expanded, .cards, 0, oldest, false, false, false),
+        let longLinks = longestLinks(feed, prompt: false)
+        let longPromptLinks = longestLinks(feed, prompt: true)
+        let nextDay = nextCalendarDay(after: feed.latest.date)
+        let waitingSoon = WaitingStatus(waitingForDate: nextDay, isHeldForNineAM: false, isYesterday: true)
+        let waitingNineAM = WaitingStatus(waitingForDate: nextDay, isHeldForNineAM: true, isYesterday: true)
+        // name, mode, view, card, day, unread, a prompt just copied, the List's end, waiting status
+        let shots: [(String, NotchModel.Mode, ViewMode, Int, Int, Bool, Bool, Bool, WaitingStatus?)] = [
+            ("1-pill-unread", .pill, .cards, 0, 0, true, false, false, nil),
+            ("1b-pill-read-hover", .pill, .cards, 0, 0, false, false, false, nil),
+            ("1c-pill-yesterday", .pill, .cards, 0, 0, false, false, false, waitingSoon),
+            ("2-peek", .peek, .cards, 0, 0, true, false, false, nil),
+            ("3a-list", .expanded, .list, 0, 0, false, false, false, nil),
+            ("3a-list-waiting-soon", .expanded, .list, 0, 0, false, false, false, waitingSoon),
+            ("3a-list-waiting-9am", .expanded, .list, 0, 0, false, false, false, waitingNineAM),
+            ("3a2-list-prompts", .expanded, .list, 0, 0, false, false, true, nil),
+            ("3a3-list-prompt-copied", .expanded, .list, 0, 0, false, true, true, nil),
+            ("3b-cards-top-story", .expanded, .cards, 0, 0, false, false, false, nil),
+            ("3b-cards-waiting-soon", .expanded, .cards, 0, 0, false, false, false, waitingSoon),
+            ("3b-cards-waiting-9am", .expanded, .cards, 0, 0, false, false, false, waitingNineAM),
+            ("3c-cards-builders", .expanded, .cards, builders, 0, false, false, false, nil),
+            ("3d-cards-prompt", .expanded, .cards, last, 0, false, false, false, nil),
+            ("3d2-cards-prompt-copied", .expanded, .cards, last, 0, false, true, false, nil),
+            ("3d3-cards-first-prompt", .expanded, .cards, firstPrompt, 0, false, false, false, nil),
+            ("3e-cards-long-links", .expanded, .cards, longLinks.card, longLinks.day, false, false, false, nil),
+            ("3e2-cards-prompt-long-links", .expanded, .cards, longPromptLinks.card, longPromptLinks.day, false, false, false, nil),
+            ("4a-list-yesterday", .expanded, .list, 0, 1, false, false, false, nil),
+            ("4b-cards-oldest-day", .expanded, .cards, 0, oldest, false, false, false, nil),
+            ("4c-cards-oldest-waiting", .expanded, .cards, 0, oldest, false, false, false, waitingSoon),
         ]
-        for (name, mode, viewMode, index, day, unread, copied, listEnd) in shots {
-            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied)
-            let size = NotchLayout.size(for: mode, geometry: model.geometry)
+        // The peek with a shorter and a longer top story than today's: the panel
+        // fits the story, up to 4 lines, with the same room above the buttons.
+        let peeks = [("2b-peek-short-story", 1), ("2c-peek-long-story", 4)].map { name, gists in
+            (name, withTopStoryGist(feed, repeated: gists))
+        }
+        let all = shots.map { ($0, feed) } + peeks.map { name, feed in
+            ((name, NotchModel.Mode.peek, ViewMode.cards, 0, 0, true, false, false, WaitingStatus?.none), feed)
+        }
+        for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting), feed) in all {
+            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, waitingStatus: waiting)
+            let size = NotchLayout.size(for: mode, model: model)
             let view = ZStack(alignment: .top) {
                 Color(hex: "#3E5F91")
                 Color(hex: "#22344F").frame(height: model.geometry.notchHeight)
@@ -76,4 +100,43 @@ enum Snapshot {
         }
         return 0
     }
+
+    /// The story (or prompt) card whose "@handle · link ↗ · link ↗" row is
+    /// longest in the whole feed, where the row has to wrap.
+    private static func longestLinks(_ feed: Feed, prompt: Bool) -> (day: Int, card: Int) {
+        var best = (day: 0, card: 0, length: -1)
+        for (day, entry) in feed.days.enumerated() {
+            for (card, item) in entry.cards.map(\.item).enumerated() where item.isPrompt == prompt {
+                let length = item.handle.count + item.extras.reduce(0) { $0 + $1.label.count + 5 }
+                if length > best.length { best = (day, card, length) }
+            }
+        }
+        return (best.day, best.card)
+    }
+
+    /// The feed with the latest day's top story's gist cut to a third
+    /// (`repeated: 1`) or said several times over, to try other lengths.
+    private static func withTopStoryGist(_ feed: Feed, repeated: Int) -> Feed {
+        var feed = feed
+        guard let s = feed.days[0].sections.firstIndex(where: { $0.items.contains { !$0.isPrompt } }),
+              let i = feed.days[0].sections[s].items.firstIndex(where: { !$0.isPrompt }),
+              let gist = feed.days[0].sections[s].items[i].gist
+        else { return feed }
+        let words = gist.split(separator: " ")
+        let short = words.prefix(max(1, words.count / 3)).joined(separator: " ") + "."
+        feed.days[0].sections[s].items[i].gist = repeated == 1 ? short : Array(repeating: gist, count: repeated).joined(separator: " ")
+        return feed
+    }
+
+    private static func nextCalendarDay(after day: String) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3,
+              let date = cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
+              let next = cal.date(byAdding: .day, value: 1, to: date)
+        else { return day }
+        return PopPolicy.localDayString(for: next, calendar: cal)
+    }
 }
+#endif

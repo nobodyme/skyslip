@@ -10,7 +10,7 @@ struct NotchRootView: View {
     var body: some View {
         let size = model.mode == .hidden
             ? CGSize(width: model.geometry.notchWidth, height: model.geometry.notchHeight)
-            : NotchLayout.size(for: model.mode, geometry: model.geometry)
+            : NotchLayout.size(for: model.mode, model: model)
         let shape = NotchShape(radius: NotchLayout.cornerRadius(for: model.mode))
         ZStack(alignment: .top) {
             if model.mode != .hidden || model.geometry.hasNotch {
@@ -24,7 +24,10 @@ struct NotchRootView: View {
         .id(model.renderToken)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.mode)
-        .animation(.easeOut(duration: 0.2), value: model.viewMode)
+        // List and Cards are different sizes: the shape springs between them as it
+        // does between modes, and when the "Showing …" line comes or goes.
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.viewMode)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.showsWaitingLine)
         .environment(\.openURL, OpenURLAction { url in
             model.follow(url)
             return .handled
@@ -58,11 +61,24 @@ struct NotchMenu: View {
         Toggle("Open at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.setEnabled($0) }))
         Divider()
         Button("About \(Product.name)") { AboutAndFeedback.showAbout() }
+        if let updates = model.updates, updates.isRunning {
+            UpdatesMenuItem(updates: updates)
+        }
         if Product.repository != nil {
             Button("Report a bug…") { AboutAndFeedback.reportBug(hasNotch: model.geometry.hasNotch) }
         }
         Divider()
         Button("Quit \(Product.name)") { NSApp.terminate(nil) }
+    }
+}
+
+/// "Check for updates…", or "Update to X…" once a scheduled check has found
+/// a version it's waiting to show.
+struct UpdatesMenuItem: View {
+    @ObservedObject var updates: Updates
+
+    var body: some View {
+        Button(updates.waiting.map { "Update to \($0)…" } ?? "Check for updates…") { updates.checkForUpdates() }
     }
 }
 
@@ -88,10 +104,13 @@ struct PillView: View {
                 if model.isUnread {
                     Circle().fill(Theme.unreadDot).frame(width: 6, height: 6)
                     Text("\(day.count) new")
+                } else if model.waitingStatus?.isYesterday == true {
+                    Text("Yesterday")
                 } else {
                     Text(DayFormat.weekdayShort(day.date))
                 }
             }
+            .lineLimit(1)
             .font(Theme.heading(12, .semibold))
             .foregroundStyle(Theme.headline)
         }
@@ -111,10 +130,19 @@ struct PillView: View {
 
 // MARK: - Peek
 
-/// Once a day: the top story only, the same way List shows an item.
+/// Once a day: the top story only, the same way List shows an item. The panel
+/// is as tall as this view's content, so a shorter story gives a shorter peek
+/// with the buttons the same distance below it.
 struct PeekView: View {
     @ObservedObject var model: NotchModel
     let day: Feed.Day
+
+    /// The peek's height for the model's latest day: this view's own height at
+    /// the peek's width. Measured once per top story (see NotchModel.peekHeight).
+    static func height(model: NotchModel, day: Feed.Day) -> CGFloat {
+        let host = NSHostingView(rootView: PeekView(model: model, day: day).frame(width: NotchLayout.peekWidth))
+        return ceil(host.fittingSize.height)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -129,10 +157,11 @@ struct PeekView: View {
             .foregroundStyle(Theme.muted)
 
             if let top = day.topStory ?? day.cards.first {
+                // At most 4 lines, then "…". The same room above the buttons at any length.
                 ItemRow(model: model, item: top.item, colour: top.section.shades.first ?? "#8B949E")
                     .lineLimit(4)
+                    .padding(.bottom, 12)
             }
-            Spacer(minLength: 0)
             HStack(spacing: 8) {
                 Spacer()
                 Button { model.hideForToday() } label: {
@@ -172,8 +201,8 @@ struct ExpandedView: View {
     var body: some View {
         VStack(spacing: 0) {
             DayNav(model: model, feed: feed)
-                .padding(.top, model.geometry.notchHeight + 6)
-                .padding(.bottom, 10)
+                .padding(.top, model.geometry.notchHeight + NotchLayout.Cards.navTop)
+                .padding(.bottom, NotchLayout.Cards.navBottom)
             switch model.viewMode {
             case .list: DailyList(model: model, day: day)
             case .cards: DailyCards(model: model, day: day)
@@ -202,7 +231,9 @@ struct DayNav: View {
                         link("\(DayFormat.weekdayShort(feed.days[newer].date)) ›", help: "Next day, \(label(feed.days[newer].date)) (→)") { model.showNewerDay() }
                     }
                     if model.dayIndex >= 2 {
-                        link("Today", help: "Back to today (T)") { model.showToday() }
+                        let title = model.waitingStatus != nil ? "Latest" : "Today"
+                        let help = model.waitingStatus != nil ? "Back to latest (T)" : "Back to today (T)"
+                        link(title, help: help) { model.showToday() }
                     }
                 }
             }
@@ -214,7 +245,8 @@ struct DayNav: View {
             .background(Capsule().fill(Theme.segmentBackground))
             .overlay(Capsule().stroke(Theme.border))
         }
-        .padding(.horizontal, 24)
+        .frame(height: NotchLayout.Cards.navHeight)
+        .padding(.horizontal, NotchLayout.Cards.inset)
     }
 
     @ViewBuilder private var older: some View {
@@ -280,10 +312,28 @@ struct DailyList: View {
 
     private var content: some View {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("DAILY · AI NEWS").kerning(0.6)
-                        .font(Theme.body(12, .semibold))
-                        .foregroundStyle(Theme.muted)
+                // The blog's 14.5px from the label's baseline to the top of the day's
+                // capitals, scaled to the app's 14pt text (14/16): about 13pt, which
+                // is 10pt of spacing plus the fonts' own 3pt.
+                VStack(alignment: .leading, spacing: 10) {
+                    if model.dayIndex == 0, let waiting = model.waitingStatus {
+                        HStack {
+                            Text("Showing")
+                                .font(Theme.body(12, .medium))
+                                .foregroundStyle(Theme.muted)
+                            Spacer()
+                            HStack(spacing: 6) {
+                                Circle().fill(Theme.unreadDot.opacity(0.8)).frame(width: 6, height: 6)
+                                Text(waiting.label)
+                            }
+                            .font(Theme.body(11.5))
+                            .foregroundStyle(Theme.muted)
+                        }
+                    } else {
+                        Text("DAILY · AI NEWS").kerning(0.6)
+                            .font(Theme.body(12, .semibold))
+                            .foregroundStyle(Theme.muted)
+                    }
                     Button { model.open(day.url) } label: {
                         Text(DayFormat.weekday(day.date)).font(Theme.heading(24, .heavy)).foregroundColor(Theme.headline)
                             + Text("  \(DayFormat.dayMonth(day.date))").font(Theme.body(15)).foregroundColor(Theme.muted)
@@ -299,14 +349,15 @@ struct DailyList: View {
                         // or the lazy stack draws only one of two rows that share one.
                         ForEach(section.items.indices.map { ("\(section.heading)-\($0)", section.items[$0]) }, id: \.0) { _, item in
                             ItemRow(model: model, item: item, colour: section.shades.first ?? "#8B949E")
-                                .padding(.bottom, 14)
+                                .padding(.bottom, 28)
                         }
                     } header: {
                         Text(section.heading.uppercased()).kerning(0.6)
                             .font(Theme.body(12, .semibold))
                             .foregroundStyle(Theme.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 6)
+                            .padding(.top, 6)
+                            .padding(.bottom, 12)
                             .background(Color.black)
                     }
                 }
@@ -316,14 +367,24 @@ struct DailyList: View {
     }
 }
 
-/// One item as a paragraph: a dot in its section colour, the headline, its gist
-/// and who posted it, then any other links. The whole item opens the X post.
+/// One item in List: stories are bulleted paragraphs, while prompts use a
+/// contained Prompt Block (gist + @author lead as the bullet, full prompt inside
+/// a bordered surface with the Copy prompt pill inline on 1-line prompts and
+/// bottom-right on longer prompts).
 struct ItemRow: View {
     @ObservedObject var model: NotchModel
     let item: Feed.Item
     let colour: String
 
     var body: some View {
+        if item.isPrompt {
+            promptBlock
+        } else {
+            storyRow
+        }
+    }
+
+    private var storyRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Circle()
                 .fill(Theme.dark(colour))
@@ -331,15 +392,115 @@ struct ItemRow: View {
                 .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
             Text(paragraph)
                 .tint(Theme.muted)
-                .lineSpacing(3)
+                .lineSpacing(5)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .contentShape(Rectangle())
         .onTapGesture { model.open(item.url) }
     }
 
+    private var promptBlock: some View {
+        let isInline = CardLayout.isInlineListPrompt(item)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Circle()
+                    .fill(Theme.dark(colour))
+                    .frame(width: 6, height: 6)
+                    .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
+                Text(promptGistHeader)
+                    .tint(Theme.muted)
+                    .lineSpacing(5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { model.open(item.url) }
+
+            Group {
+                if isInline {
+                    HStack(alignment: .center, spacing: 12) {
+                        promptCopyText
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        listCopyPill
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        promptCopyText
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack {
+                            Spacer(minLength: 8)
+                            listCopyPill
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.segmentBackground))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 1))
+            .padding(.leading, 16)
+        }
+    }
+
+    private var promptGistHeader: AttributedString {
+        var text = styled(item.gist ?? "", font: Theme.body(13.5, .medium), code: .system(size: 12.5, design: .monospaced))
+        text.foregroundColor = Theme.headline
+        var source = AttributedString(text.characters.isEmpty ? "@\(item.handle)\u{00A0}↗" : "  @\(item.handle)\u{00A0}↗")
+        source.font = Theme.body(12)
+        source.foregroundColor = Theme.muted
+        text += source
+        text += links
+        return text
+    }
+
+    private var promptCopyText: some View {
+        Text(styled("“\(item.title)”",
+                    font: Theme.body(13.5, .regular),
+                    code: .system(size: 12.5, design: .monospaced)))
+            .foregroundStyle(Theme.gist)
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var listCopyPill: some View {
+        let copied = model.copiedPrompt == item.title
+        return Button { model.copyPrompt(item.title) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(copied ? "Copied" : "Copy prompt")
+                    .font(Theme.body(11.5, .semibold))
+            }
+            .foregroundStyle(copied ? Theme.copiedGreen : Theme.headline)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Capsule().fill(copied ? Theme.copiedGreen.opacity(0.14) : Theme.segmentOn))
+            .overlay(Capsule().stroke(copied ? Theme.copiedGreen.opacity(0.45) : Theme.border, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(copied ? "Copied" : "Copy prompt")
+        .accessibilityLabel(copied ? "Copied" : "Copy prompt")
+    }
+
+    /// The links after the handle, an em space apart, with no dots. The spaces
+    /// inside a link don't break, so a link moves to the next line whole.
+    private var links: AttributedString {
+        var text = AttributedString()
+        for extra in item.extras {
+            var gap = AttributedString("\u{2003}")
+            gap.font = Theme.body(12)
+            var link = AttributedString("\(extra.label) ↗".replacingOccurrences(of: " ", with: "\u{00A0}"))
+            link.font = Theme.body(12)
+            link.link = extra.url
+            text += gap + link
+        }
+        return text
+    }
+
     private var paragraph: AttributedString {
-        var text = styled(item.isPrompt ? "“\(item.title)”" : item.title, font: Theme.heading(14, .semibold), code: .system(size: 13, weight: .bold, design: .monospaced))
+        var text = styled(item.title, font: Theme.heading(14, .semibold), code: .system(size: 13, weight: .bold, design: .monospaced))
         text.foregroundColor = Theme.headline
         if let gist = item.gist {
             var run = styled(" " + gist, font: Theme.body(14), code: .system(size: 13, design: .monospaced))
@@ -350,25 +511,7 @@ struct ItemRow: View {
         source.font = Theme.body(12)
         source.foregroundColor = Theme.muted
         text += source
-        for extra in item.extras {
-            var separator = AttributedString(" · ")
-            separator.font = Theme.body(12)
-            separator.foregroundColor = Theme.muted
-            var link = AttributedString("\(extra.label) ↗")
-            link.font = Theme.body(12)
-            link.link = extra.url
-            text += separator + link
-        }
-        if item.isPrompt {
-            // "Copy prompt", as on the blog's List; it says "Copied" for 2 seconds.
-            var separator = AttributedString(" · ")
-            separator.font = Theme.body(12)
-            separator.foregroundColor = Theme.muted
-            var copy = AttributedString(model.copiedPrompt == item.title ? "✓ Copied" : "Copy prompt")
-            copy.font = Theme.body(12)
-            copy.link = NotchModel.copyURL(for: item.title)
-            text += separator + copy
-        }
+        text += links
         return text
     }
 }
@@ -395,7 +538,24 @@ struct DailyCards: View {
 
     var body: some View {
         let cards = day.cards
-        VStack(spacing: 12) {
+        VStack(spacing: NotchLayout.Cards.spacing) {
+            if model.showsWaitingLine, let waiting = model.waitingStatus {
+                HStack {
+                    HStack(spacing: 4) {
+                        Text("Showing").foregroundStyle(Theme.muted)
+                        Text(DayFormat.weekday(day.date)).fontWeight(.semibold).foregroundStyle(Theme.headline)
+                    }
+                    .font(Theme.body(12))
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Circle().fill(Theme.unreadDot.opacity(0.8)).frame(width: 6, height: 6)
+                        Text(waiting.label)
+                    }
+                    .font(Theme.body(11.5))
+                    .foregroundStyle(Theme.muted)
+                }
+                .frame(width: Poster.size.width, height: NotchLayout.Cards.waitingLineHeight)
+            }
             ZStack {
                 if cards.indices.contains(model.cardIndex) {
                     // Like a phone feed: the next card comes up from below, the previous
@@ -425,7 +585,7 @@ struct KeyHint: View {
         }
         .font(Theme.heading(12, .regular))
         .foregroundStyle(Theme.muted)
-        .frame(height: 18)
+        .frame(height: NotchLayout.Cards.keyHintHeight)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Up and down arrows change cards, left and right arrows change days")
     }
@@ -464,6 +624,7 @@ struct Poster: View {
 
     @State private var drag: DragState = .idle
     @State private var dragToken = 0
+    @State private var promptBoxFrame: CGRect = .zero
     @GestureState private var isGestureActive = false
 
     var body: some View {
@@ -473,15 +634,15 @@ struct Poster: View {
             Text(card.number)
                 .font(Theme.heading(96, .heavy))
                 .kerning(-5)
-                .foregroundStyle(ink.opacity(layout == .longPrompt || layout == .denseHeadline ? 0.08 : 0.12))
+                .foregroundStyle(ink.opacity(layout == .prompt || layout == .denseHeadline ? 0.08 : 0.12))
                 .padding(.trailing, 16)
                 .offset(y: 12)
                 .accessibilityHidden(true)
 
             Group {
                 switch layout {
-                case .longPrompt:
-                    longPromptBody(ink: ink)
+                case .prompt:
+                    promptBody(ink: ink)
                 case .standard, .compactHeadline, .denseHeadline:
                     standardBody(ink: ink, layout: layout)
                 }
@@ -492,9 +653,11 @@ struct Poster: View {
         }
         .foregroundStyle(ink)
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.dark(card.shade)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(card.poster)))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
+        .coordinateSpace(name: "poster")
+        .onPreferenceChange(PromptBoxFrameKey.self) { promptBoxFrame = $0 }
         .offset(y: drag.offset)
         .gesture(pressOrDrag)
         .onChange(of: isGestureActive) { _, active in
@@ -516,9 +679,7 @@ struct Poster: View {
         }
     }
 
-    private var quotedTitle: String {
-        card.item.isPrompt ? "“\(card.item.title)”" : card.item.title
-    }
+    private var quotedPrompt: String { "“\(card.item.title)”" }
 
     private var headerRow: some View {
         HStack {
@@ -530,7 +691,7 @@ struct Poster: View {
         .kerning(0.8)
     }
 
-    /// Standard card (stories and short prompts): balanced 1.45× editorial hierarchy
+    /// Story card: balanced 1.45× editorial hierarchy
     /// (21pt Bold title / 14.5pt Regular gist in system sans), with compact and dense
     /// step-downs if a story headline is unusually long.
     private func standardBody(ink: Color, layout: CardLayout) -> some View {
@@ -540,7 +701,7 @@ struct Poster: View {
                 (18, 16.5, .bold, -0.3, 2.5, 14, 11)
             case .denseHeadline:
                 (15, 14, .semibold, -0.15, 3, 13, 10)
-            case .standard, .longPrompt:
+            case .standard, .prompt:
                 (21, 19, .bold, -0.4, 2.5, 14.5, 12)
             }
 
@@ -549,7 +710,7 @@ struct Poster: View {
                 .layoutPriority(2)
             Spacer(minLength: 10)
             VStack(alignment: .leading, spacing: spacing) {
-                Text(styled(quotedTitle,
+                Text(styled(card.item.title,
                             font: Theme.body(titleSize, titleWeight),
                             code: .system(size: codeSize, weight: titleWeight, design: .monospaced)))
                     .kerning(tracking)
@@ -557,24 +718,27 @@ struct Poster: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let gist = card.item.gist {
                     Text(styled(gist, font: Theme.body(gistSize, .regular), code: .system(size: gistSize - 1, design: .monospaced)))
-                        .foregroundStyle(ink.opacity(0.88))
+                        .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.88))
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                sourceRow(ink: ink, showCopyIcon: card.item.isPrompt)
+                sourceRow(ink: ink)
             }
             Spacer(minLength: 10)
         }
     }
 
-    /// Long prompt (> 180 chars): gist leads as the summary, full prompt sits in a
-    /// subtle inset surface (hugging its text when it fits, scrolling cleanly when an
-    /// even longer prompt overflows), and Copy becomes a clear pill button.
-    private func longPromptBody(ink: Color) -> some View {
+    /// Prompt Reading Card (every prompt): the gist leads as a bold summary, then
+    /// the prompt in a subtle inset surface with a Copy icon in its bottom-right
+    /// corner, then "@handle  link ↗" under the box, where story cards put it.
+    /// Like a story, the group sits in the middle of the card when it fits; a prompt
+    /// too long to fit fills the room left and its text scrolls above an icon that
+    /// stays put, with the links still in view below.
+    private func promptBody(ink: Color) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             headerRow
-                .padding(.bottom, 14)
                 .layoutPriority(2)
+            Spacer(minLength: 12)
 
             if let gist = card.item.gist {
                 Text(styled(gist, font: Theme.body(15, .bold), code: .system(size: 14, weight: .bold, design: .monospaced)))
@@ -588,31 +752,41 @@ struct Poster: View {
             ViewThatFits(in: .vertical) {
                 // Fits completely: hugs the prompt tightly with no ScrollView, so
                 // trackpad swipes anywhere on the card page straight to the next card.
-                promptText(ink: ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(promptBoxBackground(ink: ink))
+                // The Copy icon gets a row of its own under the text, as in a long
+                // prompt; on the last line of text it gets lost.
+                VStack(alignment: .trailing, spacing: 4) {
+                    promptText(ink: ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding([.horizontal, .top], 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    copyButton(ink: ink)
+                        .padding(.trailing, 9)
+                        .padding(.bottom, 11)
+                }
+                .background(promptBoxBackground(ink: ink))
 
-                // Overflows the card height: fills the remaining space between gist
-                // and footer and scrolls vertically without ever clipping chrome.
+                // Overflows the card height: fills the space left between the gist
+                // and the links, and scrolls the prompt text without ever moving the
+                // Copy icon or clipping chrome.
                 overflowingPromptBox(ink: ink)
             }
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: PromptBoxFrameKey.self, value: proxy.frame(in: .named("poster")))
+                }
+            )
             .layoutPriority(1)
 
-            Spacer(minLength: 12)
+            attributionLinks(ink: ink)
+                .padding(.top, 12)
+                .layoutPriority(2)
 
-            HStack(spacing: 6) {
-                attributionLinks(ink: ink)
-                Spacer(minLength: 8)
-                copyPill(ink: ink)
-            }
-            .layoutPriority(2)
+            Spacer(minLength: 12)
         }
     }
 
     private func promptText(ink: Color) -> some View {
-        Text(styled(quotedTitle,
+        Text(styled(quotedPrompt,
                     font: Theme.body(13, .medium),
                     code: .system(size: 12, weight: .medium, design: .monospaced)))
             .lineSpacing(3.5)
@@ -628,9 +802,22 @@ struct Poster: View {
             )
     }
 
-    @ViewBuilder
     private func overflowingPromptBox(ink: Color) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        VStack(alignment: .trailing, spacing: 4) {
+            scrollingPromptText(ink: ink)
+                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+            copyButton(ink: ink)
+                .padding(.trailing, 9)
+                .padding(.bottom, 11)
+        }
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+        .background(promptBoxBackground(ink: ink))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// Only the prompt text scrolls; the Copy icon below it stays in view.
+    @ViewBuilder
+    private func scrollingPromptText(ink: Color) -> some View {
         if isSnapshot {
             // ImageRenderer draws nothing inside a ScrollView, so snapshot mode
             // renders the top of the prompt inside a bounded GeometryReader with
@@ -641,7 +828,7 @@ struct Poster: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 14)
                         .padding(.trailing, 20)
-                        .padding(.vertical, 14)
+                        .padding(.top, 14)
                         .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
                         .clipped()
                         .mask(
@@ -658,72 +845,50 @@ struct Poster: View {
                     .padding(.top, 12)
                     .padding(.trailing, 6)
             }
-            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-            .background(promptBoxBackground(ink: ink))
-            .clipShape(shape)
         } else {
             ScrollView(.vertical) {
                 promptText(ink: ink)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(14)
+                    .padding([.horizontal, .top], 14)
+                    .padding(.bottom, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.automatic)
-            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-            .background(promptBoxBackground(ink: ink))
-            .clipShape(shape)
         }
     }
 
+    /// "@handle  link ↗  link ↗", the items set apart by space rather than dots.
+    /// When it's too long for one line, a link that doesn't fit moves to the
+    /// next line whole, as on the blog's Cards. In an `HStack` each link wrapped
+    /// inside its own narrow column instead.
     private func attributionLinks(ink: Color) -> some View {
-        HStack(spacing: 4) {
+        WrappingRow(spacing: 12, lineSpacing: 5) {
             Text("@\(card.item.handle)")
             ForEach(Array(card.item.extras.enumerated()), id: \.offset) { _, extra in
-                Text("·")
                 Button { model.open(extra.url) } label: { Text("\(extra.label) ↗").underline() }
                     .buttonStyle(.plain)
             }
         }
         .font(Theme.body(11.5, .medium))
-        .foregroundStyle(ink.opacity(0.76))
+        .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.76))
     }
 
-    private func sourceRow(ink: Color, showCopyIcon: Bool) -> some View {
-        HStack(spacing: 4) {
-            attributionLinks(ink: ink)
-            Spacer()
-            if showCopyIcon {
-                // A tick for 2 seconds once copied, as on the blog's Cards.
-                let copied = model.copiedPrompt == card.item.title
-                Button { model.copyPrompt(card.item.title) } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 11.5, weight: copied ? .bold : .regular))
-                        .foregroundStyle(ink.opacity(0.85))
-                        .frame(width: 18, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(copied ? "Copied" : "Copy prompt")
-                .accessibilityLabel(copied ? "Copied" : "Copy prompt")
-            }
-        }
-        .padding(.top, 6)
+    private func sourceRow(ink: Color) -> some View {
+        attributionLinks(ink: ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 6)
     }
 
-    private func copyPill(ink: Color) -> some View {
+    /// Icon only: the box around the prompt already says what it copies. A tick
+    /// for 2 seconds once copied, as on the blog's Cards.
+    private func copyButton(ink: Color) -> some View {
         let copied = model.copiedPrompt == card.item.title
         return Button { model.copyPrompt(card.item.title) } label: {
-            HStack(spacing: 5) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 10.5, weight: .semibold))
-                Text(copied ? "Copied" : "Copy prompt")
-                    .font(Theme.body(11.5, .semibold))
-            }
-            .padding(.horizontal, 11)
-            .frame(height: 26)
-            .background(Capsule().fill(ink.opacity(0.16)))
-            .overlay(Capsule().stroke(ink.opacity(0.24), lineWidth: 1))
-            .contentShape(Capsule())
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 12.5, weight: copied ? .bold : .medium))
+                .foregroundStyle(ink.opacity(0.85))
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(copied ? "Copied" : "Copy prompt")
@@ -757,7 +922,9 @@ struct Poster: View {
             .onEnded { value in
                 guard case .dragging(let offset) = drag else {
                     drag = .idle
-                    model.open(card.item.url)
+                    if !promptBoxFrame.contains(value.startLocation) {
+                        model.open(card.item.url)
+                    }
                     return
                 }
                 let dy = value.translation.height
@@ -771,5 +938,64 @@ struct Poster: View {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { drag = .idle }
                 }
             }
+    }
+}
+
+private struct PromptBoxFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+/// Lays its children out left to right and starts a new line when the next one
+/// won't fit, like the blog's `flex-wrap`, so a link never breaks in two.
+struct WrappingRow: Layout {
+    var spacing: CGFloat
+    var lineSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let lines = arrange(width: proposal.width ?? .infinity, subviews)
+        let width = lines.map { $0.width }.max() ?? 0
+        let height = lines.reduce(0) { $0 + $1.height } + lineSpacing * CGFloat(max(lines.count - 1, 0))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in arrange(width: bounds.width, subviews) {
+            var x = bounds.minX
+            for (index, size) in line.items {
+                subviews[index].place(at: CGPoint(x: x, y: y + (line.height - size.height) / 2),
+                                      proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += line.height + lineSpacing
+        }
+    }
+
+    private struct Line {
+        var items: [(Int, CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arrange(width: CGFloat, _ subviews: Subviews) -> [Line] {
+        var lines = [Line()]
+        for (index, subview) in subviews.enumerated() {
+            let ideal = subview.sizeThatFits(.unspecified)
+            // One item wider than the row (a very long label) wraps inside itself.
+            let size = ideal.width > width ? subview.sizeThatFits(ProposedViewSize(width: width, height: nil)) : ideal
+            if let last = lines.last, !last.items.isEmpty, last.width + spacing + size.width > width {
+                lines.append(Line())
+            }
+            var line = lines.removeLast()
+            line.width += (line.items.isEmpty ? 0 : spacing) + size.width
+            line.height = max(line.height, size.height)
+            line.items.append((index, size))
+            lines.append(line)
+        }
+        return lines
     }
 }

@@ -73,7 +73,22 @@ final class NotchController {
         model.$state
             .map(\.phase)
             .removeDuplicates()
-            .sink { [weak self] _ in self?.updateMonitors() }
+            .sink { [weak self] phase in self?.updateMonitors(for: phase) }
+            .store(in: &cancellables)
+        // Open, the panel is List-sized or card-sized, and a little taller while the
+        // "Showing …" line is up. `@Published` sends before it stores, so the size
+        // comes from the values sent, not from the model.
+        Publishers.CombineLatest3(model.$state, model.$viewMode, model.$waitingStatus.map { $0 != nil })
+            .map { [unowned model] state, viewMode, waiting -> CGSize? in
+                guard state.mode == .expanded else { return nil }
+                return NotchLayout.size(for: .expanded, model: model, viewMode: viewMode, showsWaitingLine: state.dayIndex == 0 && waiting)
+            }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] size in
+                guard let self, let size else { return }
+                self.fit(size) { self.model.mode == .expanded }
+            }
             .store(in: &cancellables)
         Publishers.CombineLatest(
             model.$state.map(\.dayIndex).removeDuplicates(),
@@ -86,7 +101,6 @@ final class NotchController {
         }
         .store(in: &cancellables)
         installLocalInputMonitor()
-        updateMonitors()
         debugHooks = DebugHooks.installIfEnabled(model: model, panel: panel)
 
         // An animation that starts while the panel isn't visible yet (just after
@@ -115,8 +129,11 @@ final class NotchController {
     }
 
     private func frame(for mode: NotchModel.Mode) -> NSRect {
+        frame(for: NotchLayout.size(for: mode, model: model))
+    }
+
+    private func frame(for size: CGSize) -> NSRect {
         guard let screen else { return .zero }
-        let size = NotchLayout.size(for: mode, geometry: model.geometry)
         return NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height)
     }
 
@@ -131,33 +148,21 @@ final class NotchController {
             innerScrollState = .inactive
         }
 
-        let target = frame(for: mode)
-        if target.width >= panel.frame.width || target.height >= panel.frame.height {
-            // Growing: make room first, then SwiftUI animates the shape into it.
-            panel.setFrame(target, display: true)
-        } else {
-            // Shrinking: let the shape animate in, then fit the panel to it.
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, self.model.mode == mode else { return }
-                self.shrinkWork = nil
-                self.panel.setFrame(self.frame(for: mode), display: true)
-            }
-            shrinkWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        // Open, the size subscription fits the panel: it has the new state's day.
+        if mode != .expanded {
+            fit(NotchLayout.size(for: mode, model: model)) { [weak self] in self?.model.mode == mode }
         }
         // Safeguard: SwiftUI's animation clock doesn't always run for this panel
         // (just after it appears, or right after it becomes visible), and a stalled
         // animation stays on its first frame. Once the animation should be done,
-        // rebuild the views at the final state. Skip for hidden (nothing drawn).
-        if mode != .hidden {
-            let rebuild = DispatchWorkItem { [weak self] in
-                guard let self, self.model.mode == mode else { return }
-                self.rebuildWork = nil
-                self.model.renderToken += 1
-            }
-            rebuildWork = rebuild
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: rebuild)
+        // rebuild the views at the final state. If it ran normally, nothing changes.
+        let rebuild = DispatchWorkItem { [weak self] in
+            guard let self, self.model.mode == mode else { return }
+            self.rebuildWork = nil
+            self.model.renderToken += 1
         }
+        rebuildWork = rebuild
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: rebuild)
         // Hidden, it's only the notch: let clicks fall through to the menu bar.
         panel.ignoresMouseEvents = mode == .hidden
         if mode == .expanded {
@@ -165,22 +170,55 @@ final class NotchController {
         } else if panel.isKeyWindow {
             panel.resignKey()
         }
-        updateMonitors()
+    }
+
+    /// Fits the panel to `target` without clipping the shape as it animates: first
+    /// the panel takes room for both the old and new shape (wider from the peek to
+    /// Cards, for instance, before it narrows), and once the animation is done it
+    /// fits the new shape, if `stillCurrent` holds.
+    private func fit(_ target: CGSize, stillCurrent: @escaping () -> Bool) {
+        shrinkWork?.cancel()
+        shrinkWork = nil
+        let room = CGSize(width: max(target.width, panel.frame.width), height: max(target.height, panel.frame.height))
+        if debugHooks != nil { DebugHooks.log("fit \(Int(target.width))x\(Int(target.height)) from \(Int(panel.frame.width))x\(Int(panel.frame.height))") }
+        if room != panel.frame.size {
+            panel.setFrame(frame(for: room), display: true)
+        }
+        if room != target {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, stillCurrent() else { return }
+                self.shrinkWork = nil
+                self.panel.setFrame(self.frame(for: self.model.mode), display: true)
+                if self.debugHooks != nil { DebugHooks.log("fitted \(Int(self.panel.frame.width))x\(Int(self.panel.frame.height))") }
+            }
+            shrinkWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        }
     }
 
     private func installLocalInputMonitor() {
+        // `handle` returns nil for an event it used up. Don't write this as
+        // `self?.handle(event) ?? event`: that turns the nil back into the event,
+        // which then reaches the panel, and macOS beeps at a key nothing took.
         localInputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel], handler: { [weak self] event in
-            MainActor.assumeIsolated { self?.handle(event) ?? event }
+            MainActor.assumeIsolated {
+                guard let self else { return event }
+                return self.handle(event)
+            }
         })
     }
 
-    /// Keeps global event monitors installed only for the states that use them,
-    /// so the background app isn't woken by clicks or mouse movement while idle.
-    private func updateMonitors() {
+    /// Keeps global event monitors installed only for the phases that use them:
+    /// no click monitor while collapsed, and no mouse-move monitors while empty,
+    /// showing an unread pill, peeking before timer expiry, or expanded.
+    /// (Hidden still monitors mouse moves so hovering the notch reveals the pill.)
+    /// Takes `phase` directly because `@Published` sends in `willSet`, before
+    /// `model.state` has been updated.
+    private func updateMonitors(for phase: NotchState.Phase) {
         // A click anywhere else puts the pulled-down day away. Not the peek: for
         // someone mid-task that would be their very next click, and they'd never
         // see it. The peek goes on its own after a few seconds, or by its buttons.
-        if model.mode == .expanded {
+        if phase == .expanded {
             if outsideClickMonitor == nil {
                 outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
                     MainActor.assumeIsolated {
@@ -198,7 +236,7 @@ final class NotchController {
         // moving off an expired pointer-held peek collapses it. Mouse monitors need
         // no Accessibility permission and aren't needed in other phases.
         let needsPointer: Bool
-        switch model.state.phase {
+        switch phase {
         case .hidden, .hoveredPill, .peeking(awaitingPointerLeave: true):
             needsPointer = true
         case .empty, .unreadPill, .peeking(awaitingPointerLeave: false), .expanded:
@@ -230,7 +268,7 @@ final class NotchController {
         switch model.mode {
         case .hidden:
             let geometry = model.geometry
-            let width = geometry.hasNotch ? geometry.notchWidth : NotchLayout.size(for: .pill, geometry: geometry).width
+            let width = geometry.hasNotch ? geometry.notchWidth : NotchLayout.size(for: .pill, model: model).width
             let zone = NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - geometry.notchHeight, width: width, height: geometry.notchHeight)
             if zone.insetBy(dx: -4, dy: -2).contains(point) { model.hoverNotch() }
         case .pill:
@@ -246,32 +284,38 @@ final class NotchController {
     /// previous one back down, like a phone feed. ←/→ move between days and T
     /// jumps back to today. These are the blog's keys.
     /// A swipe or the scroll wheel pages the cards too, one card per swipe.
+    /// Other keys do nothing, quietly: nothing in the panel takes typing, so
+    /// passing them on would only make macOS beep. ⌘ shortcuts still go through.
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard model.mode == .expanded else { return event }
         if event.type == .keyDown {
-            guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
-            if event.charactersIgnoringModifiers?.lowercased() == "t" {
+            if event.modifierFlags.contains(.command) { return event }
+            if !event.modifierFlags.intersection([.control, .option]).isEmpty { return nil }
+            let chars = event.charactersIgnoringModifiers
+            let isNonASCII = chars?.unicodeScalars.contains(where: { !$0.isASCII }) == true
+            if chars?.lowercased() == "t" || (isNonASCII && event.keyCode == 17) {
                 model.showToday()
                 return nil
             }
             switch event.keyCode {
-            case 53: model.collapse(); return nil // Esc
-            case 123: model.showOlderDay(); return nil // ←
-            case 124: model.showNewerDay(); return nil // →
-            case 126: if model.viewMode == .cards { model.nextCard(); return nil } // ↑
-            case 125: if model.viewMode == .cards { model.previousCard(); return nil } // ↓
+            case 53: model.collapse() // Esc
+            case 123: model.showOlderDay() // ←
+            case 124: model.showNewerDay() // →
+            case 126: if model.viewMode == .cards { model.nextCard() } // ↑
+            case 125: if model.viewMode == .cards { model.previousCard() } // ↓
             default: break
             }
-            return event
+            return nil
         }
         guard event.type == .scrollWheel, model.viewMode == .cards else { return event }
         let phase = Self.scrollPhase(of: event)
         if shouldLetInnerScrollHandle(event, phase: phase) {
             return event
         }
-        // Ignore predominantly horizontal swipes so sideways trackpad motion doesn't flip cards.
-        if abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) { return nil }
-        switch scrollPager.handle(phase: phase, deltaY: event.scrollingDeltaY, time: ProcessInfo.processInfo.systemUptime) {
+        // Ignore predominantly horizontal deltas so sideways trackpad motion doesn't
+        // flip cards, while still letting `.began` reset the pager for the swipe.
+        let deltaY = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? 0 : event.scrollingDeltaY
+        switch scrollPager.handle(phase: phase, deltaY: deltaY, time: ProcessInfo.processInfo.systemUptime) {
         case .next: model.nextCard()
         case .previous: model.previousCard()
         case nil: break
@@ -375,19 +419,59 @@ final class NotchController {
 
 /// How big the notch grows in each mode.
 enum NotchLayout {
-    static let wing: CGFloat = 72
+    static let wing: CGFloat = 84
 
-    static func size(for mode: NotchModel.Mode, geometry: NotchGeometry) -> CGSize {
+    static let peekWidth: CGFloat = 560
+
+    /// List: room for a day's paragraphs.
+    static let listSize = CGSize(width: 680, height: 646)
+
+    /// Cards: the panel hugs the poster, with the day nav's inset either side and
+    /// below it. From top to bottom: the notch, the day nav, the "Showing …" line
+    /// while today's edition waits, the poster, and the key hints.
+    enum Cards {
+        static let inset: CGFloat = 24
+        static let navTop: CGFloat = 6
+        static let navHeight: CGFloat = 30
+        static let navBottom: CGFloat = 10
+        static let spacing: CGFloat = 10
+        static let waitingLineHeight: CGFloat = 16
+        static let keyHintHeight: CGFloat = 18
+    }
+
+    static func expandedSize(viewMode: ViewMode, notchHeight: CGFloat, showsWaitingLine: Bool) -> CGSize {
+        switch viewMode {
+        case .list:
+            return listSize
+        case .cards:
+            let waiting = showsWaitingLine ? Cards.waitingLineHeight + Cards.spacing : 0
+            let height = notchHeight + Cards.navTop + Cards.navHeight + Cards.navBottom
+                + waiting + Poster.size.height + Cards.spacing + Cards.keyHintHeight + Cards.inset
+            return CGSize(width: Poster.size.width + 2 * Cards.inset, height: height)
+        }
+    }
+
+    @MainActor
+    static func size(for mode: NotchModel.Mode, model: NotchModel) -> CGSize {
+        size(for: mode, model: model, viewMode: model.viewMode, showsWaitingLine: model.showsWaitingLine)
+    }
+
+    /// The size for `mode`, with the view and waiting line given: the controller
+    /// passes the values being published, which the model doesn't hold yet.
+    @MainActor
+    static func size(for mode: NotchModel.Mode, model: NotchModel, viewMode: ViewMode, showsWaitingLine: Bool) -> CGSize {
+        let geometry = model.geometry
         switch mode {
         case .hidden, .pill:
             // Hidden keeps the pill's frame, transparent and click-through. A panel
             // that fits entirely behind the notch counts as occluded, and macOS
             // stops drawing it, so the next pop would show stale content.
-            return CGSize(width: geometry.hasNotch ? geometry.notchWidth + 2 * wing : 230, height: geometry.notchHeight)
+            return CGSize(width: geometry.hasNotch ? geometry.notchWidth + 2 * wing : 248, height: geometry.notchHeight)
         case .peek:
-            return CGSize(width: 560, height: geometry.notchHeight + 168)
+            // As tall as the top story needs, up to 4 lines (a longer one ends in "…").
+            return CGSize(width: peekWidth, height: model.peekHeight)
         case .expanded:
-            return CGSize(width: 680, height: 626)
+            return expandedSize(viewMode: viewMode, notchHeight: geometry.notchHeight, showsWaitingLine: showsWaitingLine)
         }
     }
 

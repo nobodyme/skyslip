@@ -8,10 +8,16 @@
 #   VERSION=0.3.1 BUILD_NUMBER=42 scripts/bundle.sh
 #                                             stamps the version into the bundle's Info.plist;
 #                                             without them it keeps what Support/Info.plist says
+#   CONFIGURATION=debug scripts/bundle.sh     includes #if DEBUG hooks for local testing
 set -eu
 cd "$(dirname "$0")/.."
 
 # Check these before the slow build, not after it.
+CONFIGURATION="${CONFIGURATION:-release}"
+case "$CONFIGURATION" in
+    release | debug) ;;
+    *) echo "bundle.sh: CONFIGURATION must be 'release' or 'debug', got '$CONFIGURATION'" >&2; exit 2 ;;
+esac
 case "${VERSION:-0.0.0}" in
     *[!0-9.]* | .* | *. | *..*) echo "bundle.sh: VERSION must look like 1.2.3, got '$VERSION'" >&2; exit 2 ;;
 esac
@@ -19,8 +25,8 @@ case "${BUILD_NUMBER:-1}" in
     *[!0-9]*) echo "bundle.sh: BUILD_NUMBER must be a whole number, got '$BUILD_NUMBER'" >&2; exit 2 ;;
 esac
 
-swift build -c release --arch arm64 --arch x86_64
-BIN="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+swift build -c "$CONFIGURATION" --arch arm64 --arch x86_64
+BIN="$(swift build -c "$CONFIGURATION" --arch arm64 --arch x86_64 --show-bin-path)"
 
 NAME="$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" Support/Info.plist)"
 EXECUTABLE="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" Support/Info.plist)"
@@ -31,6 +37,14 @@ cp "$BIN/Daily" "$APP/Contents/MacOS/$EXECUTABLE"
 cp Support/Info.plist "$APP/Contents/Info.plist"
 # The icon is drawn by scripts/make-icon.sh and committed.
 cp Support/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+
+# Sparkle, for updates. ditto keeps the framework's symlinks. Keep
+# Installer.xpc so updates can replace the app from inside the App Sandbox;
+# Downloader.xpc isn't needed because the app already has network.client.
+mkdir -p "$APP/Contents/Frameworks"
+ditto "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/$EXECUTABLE"
 
 # Before signing: the signature covers Info.plist.
 PLIST="$APP/Contents/Info.plist"
@@ -45,10 +59,21 @@ fi
 # Developer ID signature and notarization, or Gatekeeper blocks it.
 # Notarization only accepts a signature with Apple's secure timestamp, which
 # needs the network, so only a Developer ID build asks for one.
+# The hardened runtime is for notarization, so only a Developer ID build gets
+# it. Under it macOS only loads frameworks signed by the same team, and ad-hoc
+# signatures have no team, so an ad-hoc build with it can't load Sparkle.
 if [ -n "${SIGN_IDENTITY:-}" ]; then
-    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
+    set -- --force --options runtime --timestamp --sign "$SIGN_IDENTITY"
 else
-    codesign --force --options runtime --timestamp=none --sign - "$APP"
+    set -- --force --timestamp=none --sign -
 fi
-codesign --verify --strict "$APP"
+# Inside out: Sparkle's XPC service and helpers (unsandboxed so Installer.xpc
+# can replace the app bundle), then the framework, then the sandboxed app.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+codesign "$@" "$SPARKLE/Versions/B/XPCServices/Installer.xpc"
+codesign "$@" "$SPARKLE/Versions/B/Autoupdate"
+codesign "$@" "$SPARKLE/Versions/B/Updater.app"
+codesign "$@" "$SPARKLE"
+codesign "$@" --entitlements Support/Daily.entitlements "$APP"
+codesign --verify --deep --strict "$APP"
 echo "$APP"

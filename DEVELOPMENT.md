@@ -5,12 +5,14 @@ What users see is in the [README](README.md). This is how the app gets its news,
 ## How it works
 
 <p align="center">
-  <img src="docs/how-it-works.svg" width="100%" alt="A daily job picks the day's AI news around 9am and commits it to the blog repo. The blog's deploy publishes latest.json, a static file with the last 7 days. SkySlip asks for it at launch, on wake or unlock and every 30 minutes, sending the last ETag, and gets back an empty 304 when nothing changed. A new day pops in the notch once, and the last copy is kept for offline use.">
+  <img src="docs/how-it-works.svg" width="100%" alt="A daily job picks the day's AI news around 8:45am IST and commits it to the blog repo. The blog's deploy publishes latest.json, a static file with the last 7 days. SkySlip asks for it at launch, on wake or unlock, every 30 minutes (and every 5 minutes from 8:45am local while waiting for today's edition), sending the last ETag and getting back an empty 304 when nothing changed. Each edition releases at 9:00am local time on its date (or as soon as published East of India), pops once, and keeps the last copy for offline use.">
 </p>
 
 - **No API, no token, no server.** The feed is a static file on the blog ([thecuriousengineer.dev/daily/latest.json](https://thecuriousengineer.dev/daily/latest.json)), built from the blog's own Daily data (`src/pages/daily/latest.json.ts` in the blog repo). It holds the last 7 days, newest first, plus a link to the day before them. Each item has its headline, gist, @handle, links and its section's colours, so the app matches the site without its own copy of them.
-- **Cheap to poll.** SkySlip sends the last `ETag`, so an unchanged feed is an empty `304`. The last good copy is kept in `~/Library/Application Support/com.nobodyme.daily/` for offline use.
-- **Nothing private.** The notch panel is an ordinary borderless window placed over the notch, above the menu bar. Macs without a notch get the same pill at the top centre. Hovering needs no Accessibility permission, and no Screen Recording either.
+- **Cheap to poll, accurate in the morning.** SkySlip sends the last `ETag`, so an unchanged feed is an empty `304`. Once today's edition is fetched it checks every 30 minutes; while waiting for today's edition from 8:45am local onward (with an 8:50am catch-up) it checks every 5 minutes so fresh publishes land promptly. The last good copy is kept inside the app's sandbox container (`~/Library/Containers/com.nobodyme.daily/Data/Library/Application Support/com.nobodyme.daily/`) for offline use. Only `https://` feed and item URLs are accepted and opened.
+- **Releases at 9:00 AM local time.** Each day's edition is held (pill, peek and expanded view) until `YYYY-MM-DD 09:00` in the reader's local timezone (`PopPolicy.releasedFeed`). West of India (and in India when published before 9am), today's edition drops right at 9:00 AM; East of India, it releases as soon as published. Before today's edition releases, hovering the notch shows *Yesterday* and the expanded view shows *Showing Monday* with a quiet *Tue · 9:00 AM* or *Tue · soon* cue. If nobody has touched the Mac for 5 minutes at 9:00 AM, the 12-second peek waits (re-checking every minute and on wake/unlock) rather than playing to an empty room.
+- **Updates itself, quietly.** [Sparkle](https://sparkle-project.org) checks `appcast.xml` on the latest GitHub Release once a day (`SUFeedURL` in `Support/Info.plist`, a request of about 1 KB). A newer version downloads in the background (about 2.5 MB), its EdDSA signature is checked against `SUPublicEDKey`, and it silently swaps and relaunches once the panel is collapsed and the Mac has been idle for 5 minutes or locked (falling back to install-on-quit). A scheduled check never opens a window: while an update is waiting, the menu's *Check for updates…* turns into *Update to X…* instead. Only copies in Applications update themselves, so builds run from `build/` are never replaced. The code is in `Sources/Daily/Updates.swift` and `Sources/DailyCore/UpdateInstallPolicy.swift`.
+- **Sandboxed and nothing private.** The app runs inside the macOS App Sandbox (`Support/Daily.entitlements`) with only outbound network access (`network.client`) and Sparkle's updater XPC channels (`Installer.xpc`). Debug hooks, screen-capture helpers and `DAILY_*` overrides are compiled out of release builds (`#if DEBUG`). The notch panel is an ordinary borderless window placed over the notch, above the menu bar. Macs without a notch get the same pill at the top centre. Hovering needs no Accessibility permission, and no Screen Recording either.
 
 The diagram is [docs/how-it-works.svg](docs/how-it-works.svg), plain SVG you can edit by hand. It follows the reader's light or dark mode.
 
@@ -24,11 +26,14 @@ scripts/bundle.sh               # build/SkySlip.app (universal, ad-hoc signed)
 open build/SkySlip.app
 ```
 
-Useful while developing:
+Useful while developing (the `DAILY_*` hooks and `feedURL` overrides are `#if DEBUG` only, so bundle with `CONFIGURATION=debug scripts/bundle.sh` first, and point `DAILY_CAPTURE_DIR` inside the app's sandbox container):
 
 ```sh
-# Read a local feed (e.g. from the blog's `npm run build`) instead of the live one
-open build/SkySlip.app --env DAILY_FEED_URL=file:///path/to/blog/dist/daily/latest.json
+# Build a debug bundle with test hooks enabled
+CONFIGURATION=debug scripts/bundle.sh
+
+# Read a local feed (inside the sandbox container) instead of the live one
+open build/SkySlip.app --env DAILY_FEED_URL="file://$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/latest.json"
 
 # Forget what was read, so today pops again
 open build/SkySlip.app --args --reset
@@ -36,22 +41,33 @@ open build/SkySlip.app --args --reset
 # Render every state to PNGs (for checks, PR screenshots and the ones in the README)
 .build/debug/Daily --snapshot /tmp/shots --feed Tests/DailyCoreTests/Fixtures/latest.json
 
-# Drive and capture the real running app (debug builds of behaviour, no Screen Recording needed)
-open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR=/tmp/live
-scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, capture
+# Drive and capture the real running app (debug builds only, no Screen Recording needed)
+open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR="$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/live"
+scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, capture, refresh
+scripts/debug.sh clock:2026-12-01T07:30:00+05:30   # pretend it's this time and re-evaluate the 9:00 AM release gate
 scripts/debug.sh key:up   # real key presses (key:down, key:left, key:right, key:t, key:esc)
 scripts/debug.sh click:215,190   # a real click, in points from the panel's top-left
 scripts/debug.sh drag:340,300,-120   # a real mouse drag on the card (negative is up)
 scripts/debug.sh swipe:up   # one hard trackpad swipe with its momentum (also swipe:down, swipe:flick, wheel:up, wheel:down)
+scripts/debug.sh menu       # right-click, log and capture the menu, close it (also about, bug-url, windows, quit)
+
+# Try updates from build/: DAILY_UPDATES=1 turns them on outside Applications,
+# DAILY_UPDATE_FEED_URL reads another appcast (Sparkle needs http(s), not file://),
+# and DAILY_UPDATE_IDLE_SECONDS shortens the idle wait before silent relaunch
+open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR="$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/live" \
+  --env DAILY_UPDATES=1 --env DAILY_UPDATE_FEED_URL=http://127.0.0.1:8000/appcast.xml \
+  --env DAILY_UPDATE_IDLE_SECONDS=5
+scripts/debug.sh check-updates   # the menu's Check for updates…, capturing Sparkle's windows
+scripts/debug.sh quit            # quit like the menu does, so a downloaded update installs
 
 # Redraw the app icon (Support/AppIcon.icns and docs/screenshots/icon.png) after changing scripts/make-icon.swift
 scripts/make-icon.sh
 ```
 
-To point an installed copy at another feed: `defaults write com.nobodyme.daily feedURL <url>`.
+In debug builds, you can also point the app at another feed (while it's quit) with `defaults write ~/Library/Containers/com.nobodyme.daily/Data/Library/Preferences/com.nobodyme.daily.plist feedURL <url>` (release builds always use the built-in HTTPS feed URL).
 
 *Open at login* is switched on at first launch when SkySlip runs from Applications. Builds run from `build/` leave your login items alone.
 
 ## Releases
 
-Every merge to `main` that touches more than Markdown and `docs/` publishes a new GitHub Release with a universal `SkySlip.app`, as a disk image and a zip. Patch bumps by default; put `[minor]` or `[major]` in the PR title for bigger bumps. Releases are ad-hoc signed until Developer ID secrets are added. See [docs/RELEASING.md](docs/RELEASING.md).
+Every merge to `main` that touches more than Markdown and `docs/` publishes a new GitHub Release with a universal `SkySlip.app`, as a disk image and a zip, plus `install.sh` for the Terminal install (`curl -fsSL …/releases/latest/download/install.sh | sh`). Patch bumps by default; put `[minor]` or `[major]` in the PR title for bigger bumps. Releases are ad-hoc signed until Developer ID secrets are added. See [docs/RELEASING.md](docs/RELEASING.md).

@@ -4,7 +4,7 @@ import XCTest
 
 /// Serves canned responses and records the requests made.
 final class StubProtocol: URLProtocol {
-    nonisolated(unsafe) static var responses: [(status: Int, headers: [String: String], body: Data)] = []
+    nonisolated(unsafe) static var responses: [(status: Int, headers: [String: String], body: Data, responseURL: URL?, redirectTo: URL?)] = []
     nonisolated(unsafe) static var requests: [URLRequest] = []
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -13,7 +13,10 @@ final class StubProtocol: URLProtocol {
     override func startLoading() {
         Self.requests.append(request)
         let next = Self.responses.removeFirst()
-        let response = HTTPURLResponse(url: request.url!, statusCode: next.status, httpVersion: "HTTP/1.1", headerFields: next.headers)!
+        let response = HTTPURLResponse(url: next.responseURL ?? request.url!, statusCode: next.status, httpVersion: "HTTP/1.1", headerFields: next.headers)!
+        if let target = next.redirectTo {
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target), redirectResponse: response)
+        }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: next.body)
         client?.urlProtocolDidFinishLoading(self)
@@ -48,7 +51,7 @@ final class FeedClientTests: XCTestCase {
     }
 
     func testFirstFetchSavesTheFeedAndItsETag() async throws {
-        StubProtocol.responses = [(200, ["ETag": "\"abc\""], try fixture())]
+        StubProtocol.responses = [(200, ["ETag": "\"abc\""], try fixture(), nil, nil)]
         let result = try await client.fetch()
         XCTAssertTrue(result.changed)
         XCTAssertEqual(result.feed.latest.date, "2026-11-29")
@@ -58,7 +61,7 @@ final class FeedClientTests: XCTestCase {
     }
 
     func testAnUnchangedFeedIsA304AndUsesTheCachedCopy() async throws {
-        StubProtocol.responses = [(200, ["ETag": "\"abc\""], try fixture()), (304, [:], Data())]
+        StubProtocol.responses = [(200, ["ETag": "\"abc\""], try fixture(), nil, nil), (304, [:], Data(), nil, nil)]
         _ = try await client.fetch()
         let second = try await client.fetch()
         XCTAssertFalse(second.changed)
@@ -67,7 +70,7 @@ final class FeedClientTests: XCTestCase {
     }
 
     func testAServerErrorThrowsAndKeepsTheLastGoodCopy() async throws {
-        StubProtocol.responses = [(200, ["ETag": "\"abc\""], try fixture()), (503, [:], Data())]
+        StubProtocol.responses = [(200, ["ETag": "\"abc\""], try fixture(), nil, nil), (503, [:], Data(), nil, nil)]
         _ = try await client.fetch()
         do {
             _ = try await client.fetch()
@@ -83,7 +86,7 @@ final class FeedClientTests: XCTestCase {
         try Data("not valid json".utf8).write(to: cache.appendingPathComponent("latest.json"))
         preferences.etag = "\"stale\""
 
-        StubProtocol.responses = [(200, ["ETag": "\"fresh\""], try fixture())]
+        StubProtocol.responses = [(200, ["ETag": "\"fresh\""], try fixture(), nil, nil)]
         let result = try await client.fetch()
         XCTAssertTrue(result.changed)
         XCTAssertNil(StubProtocol.requests[0].value(forHTTPHeaderField: "If-None-Match"))
@@ -91,20 +94,81 @@ final class FeedClientTests: XCTestCase {
         XCTAssertEqual(client.cached()?.latest.date, "2026-11-29")
     }
 
-    func testReadsAFileURLDirectly() async throws {
+    func testReadsAFileURLDirectlyInDebugOnly() async throws {
         let file = cache.appendingPathComponent("feed.json")
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         try fixture().write(to: file)
         let local = FeedClient(url: file, preferences: preferences, cacheDirectory: cache)
+        #if DEBUG
         let result = try await local.fetch()
         XCTAssertEqual(result.feed.latest.count, 15)
+        #else
+        do {
+            _ = try await local.fetch()
+            XCTFail("expected insecureURL in release")
+        } catch {
+            XCTAssertEqual(error as? FeedClient.FetchError, .insecureURL)
+        }
+        #endif
+    }
+
+    func testRefusesNonHTTPSNetworkURL() async {
+        let insecure = FeedClient(
+            url: URL(string: "http://thecuriousengineer.dev/daily/latest.json")!,
+            preferences: preferences,
+            cacheDirectory: cache
+        )
+        do {
+            _ = try await insecure.fetch()
+            XCTFail("expected insecureURL")
+        } catch {
+            XCTAssertEqual(error as? FeedClient.FetchError, .insecureURL)
+        }
+        XCTAssertTrue(StubProtocol.requests.isEmpty)
+    }
+
+    func testRefusesRedirectToNonHTTPSURL() async throws {
+        let downgraded = URL(string: "http://thecuriousengineer.dev/daily/latest.json")!
+        StubProtocol.responses = [(302, ["Location": downgraded.absoluteString], Data(), nil, downgraded)]
+        do {
+            _ = try await client.fetch()
+            XCTFail("expected insecureURL")
+        } catch {
+            XCTAssertEqual(error as? FeedClient.FetchError, .insecureURL)
+        }
+        XCTAssertEqual(StubProtocol.requests.count, 1, "must not follow redirect to http://")
+        XCTAssertNil(client.cached())
+    }
+
+    func testRefusesResponseWhoseFinalURLIsNotHTTPS() async throws {
+        let downgraded = URL(string: "http://thecuriousengineer.dev/daily/latest.json")!
+        StubProtocol.responses = [(200, [:], try fixture(), downgraded, nil)]
+        do {
+            _ = try await client.fetch()
+            XCTFail("expected insecureURL")
+        } catch {
+            XCTAssertEqual(error as? FeedClient.FetchError, .insecureURL)
+        }
+        XCTAssertNil(client.cached())
+    }
+
+    func testRefusesOversizedResponse() async {
+        let huge = Data(repeating: 0x20, count: FeedClient.maxResponseBytes + 1)
+        StubProtocol.responses = [(200, [:], huge, nil, nil)]
+        do {
+            _ = try await client.fetch()
+            XCTFail("expected responseTooLarge")
+        } catch {
+            XCTAssertEqual(error as? FeedClient.FetchError, .responseTooLarge)
+        }
+        XCTAssertNil(client.cached())
     }
 
     func testFailedCacheWriteClearsETag() async throws {
         // Blocking file where the cache directory should be forces createDirectory/write to fail.
         try Data().write(to: cache)
         preferences.etag = "\"old\""
-        StubProtocol.responses = [(200, ["ETag": "\"new\""], try fixture())]
+        StubProtocol.responses = [(200, ["ETag": "\"new\""], try fixture(), nil, nil)]
 
         let result = try await client.fetch()
         XCTAssertTrue(result.changed)

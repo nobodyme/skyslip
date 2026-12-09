@@ -6,7 +6,7 @@ A Mac app that shows the blog's Daily AI news in the notch.
 
 - It lives in the background all day, so keep it light: no work while idle, cheap polling (the feed is checked with an `ETag`, and an unchanged feed is an empty `304`). Warn me about any change that would cost CPU, memory, battery or network, and optimise for it without losing accuracy or reliability.
 - It must work on Macs with a notch and without one (the pill sits at the top centre there), on macOS 14 and later, on Apple silicon and Intel.
-- Quiet by design: it pops once a day, never over a full-screen app, and never takes focus from what people are doing.
+- Quiet by design: each day's edition releases at 9:00 AM local time on its date (or as soon as published East of India), pops once a day, never over a full-screen app, and never takes focus from what people are doing.
 
 ## Names
 
@@ -31,22 +31,23 @@ A Mac app that shows the blog's Daily AI news in the notch.
 
 ## Code
 
-- Nothing has been released to users yet. Don't keep backwards-compat shims or migrations. Explain what one does before removing it.
 - Hover, clicks outside and timers follow the real pointer and real state, not SwiftUI view events. `NotchRootView` is rebuilt with `.id(renderToken)` after every change, and a rebuilt view reports `onHover(false)` with the pointer still on it. That made the pill flicker under a resting pointer.
 
 ## Verifying
 
 - Before raising a PR: `swift test` passes and `scripts/bundle.sh` builds and signs the app.
 - For anything visible, render every state with `.build/debug/Daily --snapshot <dir>` and look at the PNGs.
-- For behaviour (hover, popping, timers, keys), snapshots aren't enough: run the real app with `DAILY_DEBUG=1 DAILY_CAPTURE_DIR=<dir>`, drive it with `scripts/debug.sh` and read `<dir>/debug.log`, which logs every state change. For hover, put the real pointer on the notch with computer use. A shell can't move the pointer without Accessibility permission; don't ask me to grant it.
+- For behaviour (hover, popping, timers, keys), snapshots aren't enough: build a debug bundle (`CONFIGURATION=debug scripts/bundle.sh`), run it with `DAILY_DEBUG=1 DAILY_CAPTURE_DIR="$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/<dir>"`, drive it with `scripts/debug.sh` and read `<dir>/debug.log`, which logs every state change. For hover, put the real pointer on the notch with computer use. A shell can't move the pointer without Accessibility permission; don't ask me to grant it.
 - Run one copy at a time: two copies both draw over the notch. Quit the copies you started when you're done (`pkill -x Daily`). It has no Dock icon, so it's not in Force Quit.
 
 ## PRs and branches
 
-- Local main could be out of date: always pull the latest main and branch your work from it.
+- The app is released, so work goes through `dev`: branch from `dev` and open every PR against `dev` (`gh pr create --base dev`). Never open a PR against `main` or push to `main`, unless I ask for it. This is only for this repo: the blog's repo still takes its PRs on `main`.
+- Local `dev` could be out of date: always pull the latest `dev` and branch your work from it.
 - Things could be done in parallel: use a worktree unless I say otherwise.
-- Never push to a branch whose PR is merged or closed; commits pushed there never reach main. The hook in `.claude/hooks/` blocks it. Branch from the latest main, cherry-pick, and open a new PR.
+- Never push to a branch whose PR is merged or closed; commits pushed there never reach `dev`. The hook in `.claude/hooks/` blocks it. Branch from the latest `dev`, cherry-pick, and open a new PR.
 - When a PR changes what the app looks like, include before and after screenshots in it.
-- Every merge to `main` that touches more than Markdown and `docs/` publishes a release. Put `[minor]` or `[major]` in the PR title for a bigger version bump.
+- Releasing is merging `dev` into `main`, and I decide when. Every merge to `main` that touches more than Markdown and `docs/` publishes a release. Merge `dev` into `main` with a merge commit, not a squash, so the two don't drift apart and the release still sees each PR's commit message. Put `[minor]` or `[major]` in a PR's title for a bigger version bump; the release reads every commit since the last tag.
+- A fix that must ship before the rest of `dev` (a hotfix) branches from `main` and goes to `main`; then merge `main` back into `dev`.
 - Check `gh pr view` before deleting a branch or worktree; `git branch --merged` can be wrong.
 - When a PR merges or a task ends, quit the app copies you started, and remove that worktree once `gh pr view` says merged.

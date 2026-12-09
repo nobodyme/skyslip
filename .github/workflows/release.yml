@@ -45,6 +45,7 @@ jobs:
       # the steps that need them.
       SIGNING_ALL_SET: ${{ secrets.DEVELOPER_ID_P12_BASE64 != '' && secrets.DEVELOPER_ID_P12_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' }}
       SIGNING_ANY_SET: ${{ secrets.DEVELOPER_ID_P12_BASE64 != '' || secrets.DEVELOPER_ID_P12_PASSWORD != '' || secrets.APPLE_ID != '' || secrets.APPLE_TEAM_ID != '' || secrets.APPLE_APP_PASSWORD != '' }}
+      UPDATES_KEY_SET: ${{ secrets.SPARKLE_PRIVATE_KEY != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -149,6 +150,14 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$VERSION"
           lipo "$APP/Contents/MacOS/Daily" -verify_arch arm64 x86_64
           codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -d --entitlements - --xml "$APP" > "$RUNNER_TEMP/entitlements.plist"
+          grep -Fq '<key>com.apple.security.app-sandbox</key>' "$RUNNER_TEMP/entitlements.plist"
+          strings - "$APP/Contents/MacOS/Daily" > "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'CGWindowListCreateImage' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_DEBUG' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_FEED_URL' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_UPDATES' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_UPDATE_FEED_URL' "$RUNNER_TEMP/daily.strings"
 
           mkdir -p dist
           # ditto, not zip: it keeps the bundle's symlinks, permissions and
@@ -168,11 +177,15 @@ jobs:
         # Its own ticket, so Gatekeeper lets the image open without asking.
         run: scripts/notarize.sh "dist/$NAME-$VERSION.dmg"
 
-      - name: Checksums and release notes
+      - name: Checksums, install script and release notes
         if: steps.version.outputs.released == 'false'
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          # What `curl … | sh` runs. It downloads this zip and checks it against
+          # the zip's SHA-256, so it's written once the zip is final.
+          scripts/install-script.sh "dist/$NAME-$VERSION.zip" "$VERSION" > dist/install.sh
+
           # After stapling, which changes the disk image. Run inside dist so each
           # checksum file names its file without a path and `shasum -c` works
           # wherever the files are downloaded.
@@ -183,6 +196,7 @@ jobs:
           done
 
           # The top of the release notes; GitHub's generated notes follow it.
+          # The backticks are escaped: this heredoc expands $variables.
           if [ "$SIGNING_ALL_SET" = "true" ]; then
             cat > notes.md <<NOTES
           ## Install
@@ -190,17 +204,47 @@ jobs:
           Download **$NAME-$VERSION.dmg** below, open it and drag **$NAME** onto **Applications**. Needs macOS 14 or later, on Apple silicon or Intel. The zip holds the same app, if you'd rather unzip it yourself.
 
           This build is signed with a Developer ID and notarized by Apple, so it opens normally.
+
+          Or install it from Terminal, which puts it in Applications and opens it:
+
+          \`\`\`sh
+          curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh
+          \`\`\`
           NOTES
           else
             cat > notes.md <<NOTES
           ## Install
 
-          Download **$NAME-$VERSION.dmg** below, open it and drag **$NAME** onto **Applications**. Needs macOS 14 or later, on Apple silicon or Intel. The zip holds the same app, if you'd rather unzip it yourself.
+          In Terminal, run:
+
+          \`\`\`sh
+          curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh
+          \`\`\`
+
+          It puts **$NAME** in Applications and opens it. Needs macOS 14 or later, on Apple silicon or Intel. After that, $NAME updates itself.
+
+          Or download **$NAME-$VERSION.dmg** below, open it and drag **$NAME** onto **Applications**. The zip holds the same app, if you'd rather unzip it yourself.
 
           > [!IMPORTANT]
-          > This build is **not signed with a Developer ID or notarized**, so macOS blocks it the first time. Try to open it once, then go to **System Settings › Privacy & Security**, scroll to Security and click **Open Anyway**. On macOS 14 you can instead right-click the app and choose **Open**.
+          > This build is **not signed with a Developer ID or notarized**, so when it's downloaded in a browser macOS blocks it the first time. Try to open it once, then go to **System Settings › Privacy & Security**, scroll to Security and click **Open Anyway**. On macOS 14 you can instead right-click the app and choose **Open**. The Terminal install doesn't need this step.
           NOTES
           fi
+
+      - name: Appcast for updates
+        if: steps.version.outputs.released == 'false' && env.UPDATES_KEY_SET == 'true'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        # The feed installed copies check once a day. It signs the zip, so it
+        # runs after the zip is final.
+        run: |
+          scripts/appcast.sh "dist/$NAME-$VERSION.zip" "$VERSION" "$BUILD_NUMBER" > dist/appcast.xml
+          cat dist/appcast.xml
+
+      - name: Warn about a missing updates key
+        if: steps.version.outputs.released == 'false' && env.UPDATES_KEY_SET != 'true'
+        run: echo "::warning::SPARKLE_PRIVATE_KEY is not set, so this release has no appcast.xml and installed copies won't see it as an update. See docs/RELEASING.md."
 
       - name: Upload the release files
         if: steps.version.outputs.released == 'false'
@@ -247,6 +291,8 @@ jobs:
             "dist/$NAME-$VERSION.dmg.sha256" \
             "dist/$NAME-$VERSION.zip" \
             "dist/$NAME-$VERSION.zip.sha256" \
+            dist/install.sh \
+            $(test -f dist/appcast.xml && echo dist/appcast.xml) \
             --target "$GITHUB_SHA" \
             --title "$NAME $VERSION" \
             --notes-file dist/notes.md \

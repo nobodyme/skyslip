@@ -20,7 +20,9 @@ public final class Preferences: @unchecked Sendable {
         static let lastSeenDate = "lastSeenDate"
         static let lastPeekedDate = "lastPeekedDate"
         static let etag = "feedETag"
+        #if DEBUG
         static let feedURL = "feedURL"
+        #endif
         static let launchedBefore = "launchedBefore"
     }
 
@@ -49,16 +51,19 @@ public final class Preferences: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Key.etag) }
     }
 
-    /// Where to read the feed from. Override with
-    /// `defaults write com.nobodyme.daily feedURL <url>` (a `file://` URL works too),
-    /// or the `DAILY_FEED_URL` environment variable.
+    /// Where to read the feed from. In debug builds, override with
+    /// `defaults write ~/Library/Containers/com.nobodyme.daily/Data/Library/Preferences/com.nobodyme.daily.plist feedURL <url>`
+    /// (a `file://` URL inside the container works too), or the `DAILY_FEED_URL`
+    /// environment variable. Release builds always use the built-in HTTPS feed URL.
     public var feedURL: URL {
+        #if DEBUG
         if let env = ProcessInfo.processInfo.environment["DAILY_FEED_URL"], let url = URL(string: env) {
             return url
         }
         if let saved = defaults.string(forKey: Key.feedURL), let url = URL(string: saved) {
             return url
         }
+        #endif
         return Self.defaultFeedURL
     }
 

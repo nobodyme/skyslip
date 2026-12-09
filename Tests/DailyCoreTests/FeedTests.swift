@@ -45,6 +45,16 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(cards.filter(\.item.isPrompt).map(\.position), ["\(cards.count - 1) / \(cards.count)", "\(cards.count) / \(cards.count)"])
     }
 
+    func testOnlyPostersWithDarkTextKeepTheirFullColour() throws {
+        let cards = try Feed.decode(fixture()).latest.cards
+        let builder = try XCTUnwrap(cards.first { $0.section.heading == "Builders" })
+        let top = try XCTUnwrap(cards.first { $0.section.heading == "Top story" })
+        XCTAssertTrue(builder.section.hasDarkInk)
+        XCTAssertFalse(top.section.hasDarkInk)
+        XCTAssertEqual(builder.poster, RGB(hex: builder.shade), "dark text: not darkened")
+        XCTAssertEqual(top.poster, RGB(hex: top.shade).mixedWithBlack(keeping: RGB.darkModeMix))
+    }
+
     func testPagesBackThroughTheWeekThenToTheBlog() throws {
         let feed = try Feed.decode(fixture())
         XCTAssertEqual(feed.older(than: 0), .day(1))
@@ -96,5 +106,94 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(DayFormat.weekdayShort("2026-11-28"), "Sat")
         XCTAssertEqual(DayFormat.dayMonth("2026-11-29"), "29 November")
         XCTAssertEqual(DayFormat.weekday("not-a-date"), "not-a-date")
+    }
+
+    func testIsSafeHTTPSOnlyAcceptsHTTPSWithHost() {
+        XCTAssertTrue(URL(string: "https://thecuriousengineer.dev/daily/")!.isSafeHTTPS)
+        XCTAssertTrue(URL(string: "HTTPS://X.COM/handle/status/1")!.isSafeHTTPS)
+        XCTAssertFalse(URL(string: "http://example.com/")!.isSafeHTTPS)
+        XCTAssertFalse(URL(string: "file:///System/Applications/Calculator.app")!.isSafeHTTPS)
+        XCTAssertFalse(URL(string: "smb://attacker.invalid/share")!.isSafeHTTPS)
+        XCTAssertFalse(URL(string: "javascript:alert(1)")!.isSafeHTTPS)
+        XCTAssertFalse(URL(string: "shortcuts://run-shortcut?name=Evil")!.isSafeHTTPS)
+        XCTAssertFalse(URL(string: "https://")!.isSafeHTTPS)
+        XCTAssertFalse(URL(string: "https://%20/path")!.isSafeHTTPS)
+        XCTAssertFalse(URL(string: "https://thecuriousengineer.dev@evil.example/path")!.isSafeHTTPS)
+    }
+
+    func testSanitizesNonHTTPSURLsFromFeed() throws {
+        let json = """
+        {
+          "version": 1,
+          "earlier": {"date": "2026-11-18", "url": "http://example.com/old/"},
+          "days": [
+            {
+              "date": "2026-11-20",
+              "url": "file:///etc/passwd",
+              "sections": [
+                {
+                  "heading": "Bad day",
+                  "shades": ["#2C47D8"],
+                  "ink": "#FFFFFF",
+                  "items": [
+                    {"kind": "story", "title": "Should drop with day", "handle": "h", "url": "https://x.com/h/1", "extras": []}
+                  ]
+                }
+              ]
+            },
+            {
+              "date": "2026-11-19",
+              "url": "https://thecuriousengineer.dev/daily/2026-11-19/",
+              "sections": [
+                {
+                  "heading": "Dropped section",
+                  "shades": ["#2C47D8"],
+                  "ink": "#FFFFFF",
+                  "items": [
+                    {"kind": "story", "title": "Bad scheme", "handle": "h", "url": "smb://evil.invalid/share", "extras": []}
+                  ]
+                },
+                {
+                  "heading": "Top story",
+                  "shades": ["#2C47D8"],
+                  "ink": "#FFFFFF",
+                  "items": [
+                    {"kind": "story", "title": "Plain HTTP", "handle": "h", "url": "http://x.com/h/1", "extras": []},
+                    {
+                      "kind": "story",
+                      "title": "Valid story",
+                      "handle": "h",
+                      "url": "https://x.com/h/2",
+                      "extras": [
+                        {"label": "Safe", "url": "https://github.com/org/repo"},
+                        {"label": "HTTP", "url": "http://example.com/a"},
+                        {"label": "File", "url": "file:///tmp/a"},
+                        {"label": "Deep link", "url": "shortcuts://run-shortcut?name=x"}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let feed = try Feed.decode(Data(json.utf8))
+        XCTAssertNil(feed.earlier, "non-HTTPS earlier link is dropped")
+        XCTAssertEqual(feed.days.map(\.date), ["2026-11-19"], "day with non-HTTPS URL is dropped")
+        XCTAssertEqual(feed.latest.sections.map(\.heading), ["Top story"], "sections left empty are dropped")
+        XCTAssertEqual(feed.latest.sections[0].items.map(\.title), ["Valid story"])
+        XCTAssertEqual(feed.latest.sections[0].items[0].extras.map(\.label), ["Safe"])
+    }
+
+    func testRefusesFeedWhenAllItemsHaveNonHTTPSURLs() {
+        let json = """
+        {"version":1,"days":[{"date":"2026-11-19","url":"https://example.com/d/","sections":[
+          {"heading":"Top story","shades":["#2C47D8"],"ink":"#FFFFFF",
+           "items":[{"kind":"story","title":"T","handle":"h","url":"file:///bin/sh","extras":[]}]}]}]}
+        """
+        XCTAssertThrowsError(try Feed.decode(Data(json.utf8))) { error in
+            XCTAssertEqual(error as? Feed.DecodeError, .empty)
+        }
     }
 }

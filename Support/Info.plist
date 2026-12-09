@@ -31,6 +31,30 @@
 	<true/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.news</string>
+	<!-- Updates (Sparkle, see Sources/Daily/Updates.swift and docs/RELEASING.md).
+	     Every release attaches appcast.xml, and this link always points at
+	     the newest one. Updates must be signed with the private key that
+	     matches SUPublicEDKey. -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/nobodyme/skyslip/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>Ec9oGxKpReKmv4+kjjOR2Xl1KpSo/m1nriHhA7zHRnM=</string>
+	<!-- Check once a day without asking first, download in the background and
+	     install silently once idle/locked (or when the app quits). -->
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<!-- Check the signature before unpacking the download, not after. -->
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<!-- Required for Sparkle to replace the app bundle from inside the App Sandbox. -->
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUEnableSystemProfiling</key>
+	<false/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Daily AI news from thecuriousengineer.dev</string>
 	<!-- Where About and Report a Bug… point. They name the product, so they

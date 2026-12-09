@@ -16,14 +16,17 @@ final class CardLayoutTests: XCTestCase {
         return try JSONDecoder().decode(Feed.Item.self, from: data)
     }
 
-    func testShortPromptStaysStandardPoster() throws {
-        XCTAssertEqual(CardLayout.of(try item(kind: "prompt", title: "be empirical")), .standard)
-        XCTAssertEqual(CardLayout.of(try item(kind: "prompt", title: String(repeating: "a", count: 180))), .standard)
+    func testEveryPromptUsesPromptReadingCard() throws {
+        XCTAssertEqual(CardLayout.of(try item(kind: "prompt", title: "be empirical")), .prompt)
+        XCTAssertEqual(CardLayout.of(try item(kind: "prompt", title: String(repeating: "a", count: 180))), .prompt)
+        XCTAssertEqual(CardLayout.of(try item(kind: "prompt", title: String(repeating: "a", count: 666))), .prompt)
     }
 
-    func testLongPromptUsesPromptReadingCard() throws {
-        XCTAssertEqual(CardLayout.of(try item(kind: "prompt", title: String(repeating: "a", count: 181))), .longPrompt)
-        XCTAssertEqual(CardLayout.of(try item(kind: "prompt", title: String(repeating: "a", count: 666))), .longPrompt)
+    func testInlineListPromptThreshold() throws {
+        XCTAssertTrue(CardLayout.isInlineListPrompt(try item(kind: "prompt", title: "be empirical")))
+        XCTAssertTrue(CardLayout.isInlineListPrompt(try item(kind: "prompt", title: String(repeating: "a", count: 90))))
+        XCTAssertFalse(CardLayout.isInlineListPrompt(try item(kind: "prompt", title: String(repeating: "a", count: 91))))
+        XCTAssertFalse(CardLayout.isInlineListPrompt(try item(kind: "story", title: "short story")))
     }
 
     func testStoryHeadlineTiers() throws {

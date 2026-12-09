@@ -9,9 +9,11 @@ import DailyCore
 
 MainActor.assumeIsolated {
     let arguments = CommandLine.arguments
+    #if DEBUG
     if let index = arguments.firstIndex(of: "--snapshot") {
         exit(Snapshot.run(arguments: Array(arguments[(index + 1)...])))
     }
+    #endif
     if arguments.contains("--reset") {
         Preferences().resetReadState()
     }
