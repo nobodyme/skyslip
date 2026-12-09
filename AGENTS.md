@@ -31,7 +31,6 @@ A Mac app that shows the blog's Daily AI news in the notch.
 
 ## Code
 
-- Nothing has been released to users yet. Don't keep backwards-compat shims or migrations. Explain what one does before removing it.
 - Hover, clicks outside and timers follow the real pointer and real state, not SwiftUI view events. `NotchRootView` is rebuilt with `.id(renderToken)` after every change, and a rebuilt view reports `onHover(false)` with the pointer still on it. That made the pill flicker under a resting pointer.
 
 ## Verifying
@@ -43,10 +42,12 @@ A Mac app that shows the blog's Daily AI news in the notch.
 
 ## PRs and branches
 
-- Local main could be out of date: always pull the latest main and branch your work from it.
+- The app is released, so work goes through `dev`: branch from `dev` and open every PR against `dev` (`gh pr create --base dev`). Never open a PR against `main` or push to `main`, unless I ask for it. This is only for this repo: the blog's repo still takes its PRs on `main`.
+- Local `dev` could be out of date: always pull the latest `dev` and branch your work from it.
 - Things could be done in parallel: use a worktree unless I say otherwise.
-- Never push to a branch whose PR is merged or closed; commits pushed there never reach main. The hook in `.claude/hooks/` blocks it. Branch from the latest main, cherry-pick, and open a new PR.
+- Never push to a branch whose PR is merged or closed; commits pushed there never reach `dev`. The hook in `.claude/hooks/` blocks it. Branch from the latest `dev`, cherry-pick, and open a new PR.
 - When a PR changes what the app looks like, include before and after screenshots in it.
-- Every merge to `main` that touches more than Markdown and `docs/` publishes a release. Put `[minor]` or `[major]` in the PR title for a bigger version bump.
+- Releasing is merging `dev` into `main`, and I decide when. Every merge to `main` that touches more than Markdown and `docs/` publishes a release. Merge `dev` into `main` with a merge commit, not a squash, so the two don't drift apart and the release still sees each PR's commit message. Put `[minor]` or `[major]` in a PR's title for a bigger version bump; the release reads every commit since the last tag.
+- A fix that must ship before the rest of `dev` (a hotfix) branches from `main` and goes to `main`; then merge `main` back into `dev`.
 - Check `gh pr view` before deleting a branch or worktree; `git branch --merged` can be wrong.
 - When a PR merges or a task ends, quit the app copies you started, and remove that worktree once `gh pr view` says merged.
