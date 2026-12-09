@@ -37,7 +37,7 @@ A Mac app that shows the blog's Daily AI news in the notch.
 
 - Before raising a PR: `swift test` passes and `scripts/bundle.sh` builds and signs the app.
 - For anything visible, render every state with `.build/debug/Daily --snapshot <dir>` and look at the PNGs.
-- For behaviour (hover, popping, timers, keys), snapshots aren't enough: run the real app with `DAILY_DEBUG=1 DAILY_CAPTURE_DIR=<dir>`, drive it with `scripts/debug.sh` and read `<dir>/debug.log`, which logs every state change. For hover, put the real pointer on the notch with computer use. A shell can't move the pointer without Accessibility permission; don't ask me to grant it.
+- For behaviour (hover, popping, timers, keys), snapshots aren't enough: build a debug bundle (`CONFIGURATION=debug scripts/bundle.sh`), run it with `DAILY_DEBUG=1 DAILY_CAPTURE_DIR="$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/<dir>"`, drive it with `scripts/debug.sh` and read `<dir>/debug.log`, which logs every state change. For hover, put the real pointer on the notch with computer use. A shell can't move the pointer without Accessibility permission; don't ask me to grant it.
 - Run one copy at a time: two copies both draw over the notch. Quit the copies you started when you're done (`pkill -x Daily`). It has no Dock icon, so it's not in Force Quit.
 
 ## PRs and branches

@@ -61,6 +61,17 @@ jobs:
           lipo -archs "$APP/Contents/MacOS/Daily"
           lipo "$APP/Contents/MacOS/Daily" -verify_arch arm64 x86_64
           codesign --verify --deep --strict --verbose=2 "$APP"
+          # Write to files before grepping: piping into `grep -q` under
+          # `set -o pipefail` turns an early exit into SIGPIPE (141), which `!`
+          # would negate into a false pass. `strings -` scans all sections.
+          codesign -d --entitlements - --xml "$APP" > "$RUNNER_TEMP/entitlements.plist"
+          grep -Fq '<key>com.apple.security.app-sandbox</key>' "$RUNNER_TEMP/entitlements.plist"
+          strings - "$APP/Contents/MacOS/Daily" > "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'CGWindowListCreateImage' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_DEBUG' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_FEED_URL' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_UPDATES' "$RUNNER_TEMP/daily.strings"
+          ! grep -Fq 'DAILY_UPDATE_FEED_URL' "$RUNNER_TEMP/daily.strings"
 
       - name: Check the appcast
         # With a throwaway key, the way a release signs its zip: the appcast is

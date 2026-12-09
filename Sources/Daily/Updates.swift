@@ -31,10 +31,14 @@ final class Updates: NSObject, ObservableObject {
     private var hasTriggeredInstall = false
 
     /// Only installed copies update themselves, so a dev build run from build/
-    /// isn't replaced by the latest release. `DAILY_UPDATES=1` turns it on
-    /// anyway, for testing.
+    /// isn't replaced by the latest release. In debug builds `DAILY_UPDATES=1`
+    /// turns it on anyway, for testing.
     static var isEnabled: Bool {
+        #if DEBUG
         LoginItem.isInstalled || ProcessInfo.processInfo.environment["DAILY_UPDATES"] == "1"
+        #else
+        LoginItem.isInstalled
+        #endif
     }
 
     init(
@@ -45,6 +49,7 @@ final class Updates: NSObject, ObservableObject {
         self.isPanelBusy = isPanelBusy
         self.hasOtherWindows = hasOtherWindows
         self.idleSeconds = idleSeconds
+        #if DEBUG
         if ProcessInfo.processInfo.environment["DAILY_UPDATES"] == "1",
            let raw = ProcessInfo.processInfo.environment["DAILY_UPDATE_IDLE_SECONDS"],
            let seconds = Double(raw), seconds > 0 {
@@ -52,6 +57,9 @@ final class Updates: NSObject, ObservableObject {
         } else {
             self.idleThreshold = UpdateInstallPolicy.idleThreshold
         }
+        #else
+        self.idleThreshold = UpdateInstallPolicy.idleThreshold
+        #endif
         super.init()
         guard Self.isEnabled, Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil else { return }
         controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: self)
@@ -157,9 +165,13 @@ final class Updates: NSObject, ObservableObject {
 }
 
 extension Updates: SPUUpdaterDelegate {
-    /// `DAILY_UPDATE_FEED_URL` points a test copy at another appcast.
+    /// In debug builds, `DAILY_UPDATE_FEED_URL` points a test copy at another appcast.
     nonisolated func feedURLString(for updater: SPUUpdater) -> String? {
+        #if DEBUG
         ProcessInfo.processInfo.environment["DAILY_UPDATE_FEED_URL"]
+        #else
+        nil
+        #endif
     }
 
     /// Take over installing silently-downloaded updates so we can swap and
