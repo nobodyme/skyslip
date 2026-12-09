@@ -482,19 +482,17 @@ struct ItemRow: View {
         .accessibilityLabel(copied ? "Copied" : "Copy prompt")
     }
 
-    /// " · link ↗ · link ↗" after the handle. The spaces inside a link and before
-    /// its dot don't break, so a link wraps to the next line whole and a line
-    /// never starts with a dot, as on the blog's List.
+    /// The links after the handle, an em space apart, with no dots. The spaces
+    /// inside a link don't break, so a link moves to the next line whole.
     private var links: AttributedString {
         var text = AttributedString()
         for extra in item.extras {
-            var separator = AttributedString("\u{00A0}· ")
-            separator.font = Theme.body(12)
-            separator.foregroundColor = Theme.muted
+            var gap = AttributedString("\u{2003}")
+            gap.font = Theme.body(12)
             var link = AttributedString("\(extra.label) ↗".replacingOccurrences(of: " ", with: "\u{00A0}"))
             link.font = Theme.body(12)
             link.link = extra.url
-            text += separator + link
+            text += gap + link
         }
         return text
     }
@@ -727,7 +725,7 @@ struct Poster: View {
 
     /// Prompt Reading Card (every prompt): the gist leads as a bold summary, then
     /// the prompt in a subtle inset surface with a Copy icon in its bottom-right
-    /// corner, then "@handle · link ↗" under the box, where story cards put it.
+    /// corner, then "@handle  link ↗" under the box, where story cards put it.
     /// Like a story, the group sits in the middle of the card when it fits; a prompt
     /// too long to fit fills the room left and its text scrolls above an icon that
     /// stays put, with the links still in view below.
@@ -855,23 +853,16 @@ struct Poster: View {
         }
     }
 
-    /// "@handle · link ↗ · link ↗". When it's too long for one line, a link that
-    /// doesn't fit moves to the next line whole, as on the blog's Cards, and each
-    /// dot stays at the end of the line before. In an `HStack` each link wrapped
+    /// "@handle  link ↗  link ↗", the items set apart by space rather than dots.
+    /// When it's too long for one line, a link that doesn't fit moves to the
+    /// next line whole, as on the blog's Cards. In an `HStack` each link wrapped
     /// inside its own narrow column instead.
     private func attributionLinks(ink: Color) -> some View {
-        let extras = card.item.extras
-        return WrappingRow(spacing: 4, lineSpacing: 5) {
-            HStack(spacing: 4) {
-                Text("@\(card.item.handle)")
-                if !extras.isEmpty { Text("·") }
-            }
-            ForEach(Array(extras.enumerated()), id: \.offset) { index, extra in
-                HStack(spacing: 4) {
-                    Button { model.open(extra.url) } label: { Text("\(extra.label) ↗").underline() }
-                        .buttonStyle(.plain)
-                    if index < extras.count - 1 { Text("·") }
-                }
+        WrappingRow(spacing: 12, lineSpacing: 5) {
+            Text("@\(card.item.handle)")
+            ForEach(Array(card.item.extras.enumerated()), id: \.offset) { _, extra in
+                Button { model.open(extra.url) } label: { Text("\(extra.label) ↗").underline() }
+                    .buttonStyle(.plain)
             }
         }
         .font(Theme.body(11.5, .medium))
