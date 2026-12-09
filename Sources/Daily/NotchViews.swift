@@ -24,7 +24,10 @@ struct NotchRootView: View {
         .id(model.renderToken)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.mode)
-        .animation(.easeOut(duration: 0.2), value: model.viewMode)
+        // List and Cards are different sizes: the shape springs between them as it
+        // does between modes, and when the "Showing …" line comes or goes.
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.viewMode)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.showsWaitingLine)
         .environment(\.openURL, OpenURLAction { url in
             model.follow(url)
             return .handled
@@ -196,8 +199,8 @@ struct ExpandedView: View {
     var body: some View {
         VStack(spacing: 0) {
             DayNav(model: model, feed: feed)
-                .padding(.top, model.geometry.notchHeight + 6)
-                .padding(.bottom, 10)
+                .padding(.top, model.geometry.notchHeight + NotchLayout.Cards.navTop)
+                .padding(.bottom, NotchLayout.Cards.navBottom)
             switch model.viewMode {
             case .list: DailyList(model: model, day: day)
             case .cards: DailyCards(model: model, day: day)
@@ -240,7 +243,8 @@ struct DayNav: View {
             .background(Capsule().fill(Theme.segmentBackground))
             .overlay(Capsule().stroke(Theme.border))
         }
-        .padding(.horizontal, 24)
+        .frame(height: NotchLayout.Cards.navHeight)
+        .padding(.horizontal, NotchLayout.Cards.inset)
     }
 
     @ViewBuilder private var older: some View {
@@ -440,19 +444,11 @@ struct ItemRow: View {
     private var promptGistHeader: AttributedString {
         var text = styled(item.gist ?? "", font: Theme.body(13.5, .medium), code: .system(size: 12.5, design: .monospaced))
         text.foregroundColor = Theme.headline
-        var source = AttributedString(text.characters.isEmpty ? "@\(item.handle) ↗" : "  @\(item.handle) ↗")
+        var source = AttributedString(text.characters.isEmpty ? "@\(item.handle)\u{00A0}↗" : "  @\(item.handle)\u{00A0}↗")
         source.font = Theme.body(12)
         source.foregroundColor = Theme.muted
         text += source
-        for extra in item.extras {
-            var separator = AttributedString(" · ")
-            separator.font = Theme.body(12)
-            separator.foregroundColor = Theme.muted
-            var link = AttributedString("\(extra.label) ↗")
-            link.font = Theme.body(12)
-            link.link = extra.url
-            text += separator + link
-        }
+        text += links
         return text
     }
 
@@ -486,6 +482,21 @@ struct ItemRow: View {
         .accessibilityLabel(copied ? "Copied" : "Copy prompt")
     }
 
+    /// The links after the handle, an em space apart, with no dots. The spaces
+    /// inside a link don't break, so a link moves to the next line whole.
+    private var links: AttributedString {
+        var text = AttributedString()
+        for extra in item.extras {
+            var gap = AttributedString("\u{2003}")
+            gap.font = Theme.body(12)
+            var link = AttributedString("\(extra.label) ↗".replacingOccurrences(of: " ", with: "\u{00A0}"))
+            link.font = Theme.body(12)
+            link.link = extra.url
+            text += gap + link
+        }
+        return text
+    }
+
     private var paragraph: AttributedString {
         var text = styled(item.title, font: Theme.heading(14, .semibold), code: .system(size: 13, weight: .bold, design: .monospaced))
         text.foregroundColor = Theme.headline
@@ -498,15 +509,7 @@ struct ItemRow: View {
         source.font = Theme.body(12)
         source.foregroundColor = Theme.muted
         text += source
-        for extra in item.extras {
-            var separator = AttributedString(" · ")
-            separator.font = Theme.body(12)
-            separator.foregroundColor = Theme.muted
-            var link = AttributedString("\(extra.label) ↗")
-            link.font = Theme.body(12)
-            link.link = extra.url
-            text += separator + link
-        }
+        text += links
         return text
     }
 }
@@ -529,8 +532,8 @@ struct DailyCards: View {
 
     var body: some View {
         let cards = day.cards
-        VStack(spacing: 10) {
-            if model.dayIndex == 0, let waiting = model.waitingStatus {
+        VStack(spacing: NotchLayout.Cards.spacing) {
+            if model.showsWaitingLine, let waiting = model.waitingStatus {
                 HStack {
                     HStack(spacing: 4) {
                         Text("Showing").foregroundStyle(Theme.muted)
@@ -545,7 +548,7 @@ struct DailyCards: View {
                     .font(Theme.body(11.5))
                     .foregroundStyle(Theme.muted)
                 }
-                .frame(width: Poster.size.width)
+                .frame(width: Poster.size.width, height: NotchLayout.Cards.waitingLineHeight)
             }
             ZStack {
                 if cards.indices.contains(model.cardIndex) {
@@ -576,7 +579,7 @@ struct KeyHint: View {
         }
         .font(Theme.heading(12, .regular))
         .foregroundStyle(Theme.muted)
-        .frame(height: 18)
+        .frame(height: NotchLayout.Cards.keyHintHeight)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Up and down arrows change cards, left and right arrows change days")
     }
@@ -722,7 +725,7 @@ struct Poster: View {
 
     /// Prompt Reading Card (every prompt): the gist leads as a bold summary, then
     /// the prompt in a subtle inset surface with a Copy icon in its bottom-right
-    /// corner, then "@handle · link ↗" under the box, where story cards put it.
+    /// corner, then "@handle  link ↗" under the box, where story cards put it.
     /// Like a story, the group sits in the middle of the card when it fits; a prompt
     /// too long to fit fills the room left and its text scrolls above an icon that
     /// stays put, with the links still in view below.
@@ -850,11 +853,14 @@ struct Poster: View {
         }
     }
 
+    /// "@handle  link ↗  link ↗", the items set apart by space rather than dots.
+    /// When it's too long for one line, a link that doesn't fit moves to the
+    /// next line whole, as on the blog's Cards. In an `HStack` each link wrapped
+    /// inside its own narrow column instead.
     private func attributionLinks(ink: Color) -> some View {
-        HStack(spacing: 4) {
+        WrappingRow(spacing: 12, lineSpacing: 5) {
             Text("@\(card.item.handle)")
             ForEach(Array(card.item.extras.enumerated()), id: \.offset) { _, extra in
-                Text("·")
                 Button { model.open(extra.url) } label: { Text("\(extra.label) ↗").underline() }
                     .buttonStyle(.plain)
             }
@@ -864,11 +870,9 @@ struct Poster: View {
     }
 
     private func sourceRow(ink: Color) -> some View {
-        HStack(spacing: 4) {
-            attributionLinks(ink: ink)
-            Spacer()
-        }
-        .padding(.top, 6)
+        attributionLinks(ink: ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 6)
     }
 
     /// Icon only: the box around the prompt already says what it copies. A tick
@@ -938,5 +942,56 @@ private struct PromptBoxFrameKey: PreferenceKey {
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         let next = nextValue()
         if next != .zero { value = next }
+    }
+}
+
+/// Lays its children out left to right and starts a new line when the next one
+/// won't fit, like the blog's `flex-wrap`, so a link never breaks in two.
+struct WrappingRow: Layout {
+    var spacing: CGFloat
+    var lineSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let lines = arrange(width: proposal.width ?? .infinity, subviews)
+        let width = lines.map { $0.width }.max() ?? 0
+        let height = lines.reduce(0) { $0 + $1.height } + lineSpacing * CGFloat(max(lines.count - 1, 0))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in arrange(width: bounds.width, subviews) {
+            var x = bounds.minX
+            for (index, size) in line.items {
+                subviews[index].place(at: CGPoint(x: x, y: y + (line.height - size.height) / 2),
+                                      proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += line.height + lineSpacing
+        }
+    }
+
+    private struct Line {
+        var items: [(Int, CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arrange(width: CGFloat, _ subviews: Subviews) -> [Line] {
+        var lines = [Line()]
+        for (index, subview) in subviews.enumerated() {
+            let ideal = subview.sizeThatFits(.unspecified)
+            // One item wider than the row (a very long label) wraps inside itself.
+            let size = ideal.width > width ? subview.sizeThatFits(ProposedViewSize(width: width, height: nil)) : ideal
+            if let last = lines.last, !last.items.isEmpty, last.width + spacing + size.width > width {
+                lines.append(Line())
+            }
+            var line = lines.removeLast()
+            line.width += (line.items.isEmpty ? 0 : spacing) + size.width
+            line.height = max(line.height, size.height)
+            line.items.append((index, size))
+            lines.append(line)
+        }
+        return lines
     }
 }
