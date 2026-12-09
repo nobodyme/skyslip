@@ -30,6 +30,7 @@ main() {
     fail() { printf '%s\n' "Couldn't install $NAME: $*" >&2; exit 1; }
 
     [ "$(uname -s)" = Darwin ] || fail "it's a Mac app."
+    [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || fail "it needs an Apple silicon Mac."
     [ "$(id -u)" != 0 ] || fail "run it without sudo, so the app can update itself."
     system="$(sw_vers -productVersion)"
     [ "${system%%.*}" -ge "${MINIMUM_SYSTEM%%.*}" ] || fail "it needs macOS $MINIMUM_SYSTEM or later, and this Mac has $system."

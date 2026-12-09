@@ -5,7 +5,7 @@ A Mac app that shows the blog's Daily AI news in the notch.
 ## Priorities
 
 - It lives in the background all day, so keep it light: no work while idle, cheap polling (the feed is checked with an `ETag`, and an unchanged feed is an empty `304`). Warn me about any change that would cost CPU, memory, battery or network, and optimise for it without losing accuracy or reliability.
-- It must work on Macs with a notch and without one (the pill sits at the top centre there), on macOS 14 and later, on Apple silicon and Intel.
+- It must work on Macs with a notch and without one (the pill sits at the top centre there), on macOS 14 and later, on Apple silicon.
 - Quiet by design: each day's edition releases at 9:00 AM local time on its date (or as soon as published East of India), pops once a day, never over a full-screen app, and never takes focus from what people are doing.
 
 ## Names

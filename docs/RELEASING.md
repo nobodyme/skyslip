@@ -8,7 +8,7 @@ Every merge to `main` publishes a new [GitHub Release](https://github.com/nobody
 
 1. Runs the tests (`swift test`). A failing test stops the release.
 2. Works out the next version (`scripts/next-version.sh`).
-3. Builds the universal app (`scripts/bundle.sh`) with that version stamped into its `Info.plist`. The build number (`CFBundleVersion`) is the workflow's run number.
+3. Builds the Apple silicon app (`scripts/bundle.sh`) with that version stamped into its `Info.plist`. The build number (`CFBundleVersion`) is the workflow's run number.
 4. Signs and notarizes it, if the signing secrets are set (see below).
 5. Packs it two ways: a disk image (`scripts/dmg.sh`) that people open and drag onto the Applications link inside, and a zip. The disk image is mounted and the app inside checked before it ships. With the signing secrets set, the disk image is signed and notarized too.
 6. Writes `install.sh`, the Terminal install (`scripts/install-script.sh`, see below), and signs the zip for updates and writes `appcast.xml` (`scripts/appcast.sh`), if the updates key is set (see below).
@@ -122,7 +122,7 @@ Or by hand:
 
 1. Download `SkySlip-X.Y.Z.dmg` from the [latest release](https://github.com/nobodyme/skyslip/releases/latest).
 2. Open it and drag `SkySlip` onto `Applications`. (Or download the zip, unzip it and move `SkySlip.app` to Applications.)
-3. Open it. Needs macOS 14 or later, on Apple silicon or Intel.
+3. Open it. Needs macOS 14 or later, on Apple silicon.
 
 If the release notes say the build is not notarized, macOS refuses the first time. Open **System Settings › Privacy & Security**, scroll to Security and click **Open Anyway**. On macOS 14 you can instead right-click the app and choose **Open**.
 

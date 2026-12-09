@@ -26,7 +26,7 @@
 
 ## Install
 
-You need macOS 14 or later, on Apple silicon or Intel. In Terminal, run:
+You need macOS 14 or later, on Apple silicon. In Terminal, run:
 
 ```sh
 curl -fsSL https://github.com/nobodyme/skyslip/releases/latest/download/install.sh | sh

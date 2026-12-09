@@ -148,7 +148,15 @@ jobs:
         run: |
           APP="build/$NAME.app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$VERSION"
-          lipo "$APP/Contents/MacOS/Daily" -verify_arch arm64 x86_64
+          test "$(lipo -archs "$APP/Contents/MacOS/Daily")" = arm64
+          SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+          for bin in \
+            "$SPARKLE/Sparkle" \
+            "$SPARKLE/Autoupdate" \
+            "$SPARKLE/Updater.app/Contents/MacOS/Updater" \
+            "$SPARKLE/XPCServices/Installer.xpc/Contents/MacOS/Installer"; do
+            test "$(lipo -archs "$bin")" = arm64
+          done
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign -d --entitlements - --xml "$APP" > "$RUNNER_TEMP/entitlements.plist"
           grep -Fq '<key>com.apple.security.app-sandbox</key>' "$RUNNER_TEMP/entitlements.plist"
@@ -201,7 +209,7 @@ jobs:
             cat > notes.md <<NOTES
           ## Install
 
-          Download **$NAME-$VERSION.dmg** below, open it and drag **$NAME** onto **Applications**. Needs macOS 14 or later, on Apple silicon or Intel. The zip holds the same app, if you'd rather unzip it yourself.
+          Download **$NAME-$VERSION.dmg** below, open it and drag **$NAME** onto **Applications**. Needs macOS 14 or later, on Apple silicon. The zip holds the same app, if you'd rather unzip it yourself.
 
           This build is signed with a Developer ID and notarized by Apple, so it opens normally.
 
@@ -221,7 +229,7 @@ jobs:
           curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh
           \`\`\`
 
-          It puts **$NAME** in Applications and opens it. Needs macOS 14 or later, on Apple silicon or Intel. After that, $NAME updates itself.
+          It puts **$NAME** in Applications and opens it. Needs macOS 14 or later, on Apple silicon. After that, $NAME updates itself.
 
           Or download **$NAME-$VERSION.dmg** below, open it and drag **$NAME** onto **Applications**. The zip holds the same app, if you'd rather unzip it yourself.
 

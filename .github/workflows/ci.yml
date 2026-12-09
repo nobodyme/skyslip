@@ -51,7 +51,7 @@ jobs:
           test "$(echo 'Add a pane [minor] (#3)' | scripts/next-version.sh bump)" = minor
 
       - name: Bundle the app
-        # The same universal, ad-hoc signed build a release makes.
+        # The same Apple silicon, ad-hoc signed build a release makes.
         run: VERSION=0.0.0 BUILD_NUMBER="$GITHUB_RUN_NUMBER" scripts/bundle.sh
 
       - name: Check the bundle
@@ -59,7 +59,15 @@ jobs:
           APP="build/$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" Support/Info.plist).app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = 0.0.0
           lipo -archs "$APP/Contents/MacOS/Daily"
-          lipo "$APP/Contents/MacOS/Daily" -verify_arch arm64 x86_64
+          test "$(lipo -archs "$APP/Contents/MacOS/Daily")" = arm64
+          SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+          for bin in \
+            "$SPARKLE/Sparkle" \
+            "$SPARKLE/Autoupdate" \
+            "$SPARKLE/Updater.app/Contents/MacOS/Updater" \
+            "$SPARKLE/XPCServices/Installer.xpc/Contents/MacOS/Installer"; do
+            test "$(lipo -archs "$bin")" = arm64
+          done
           codesign --verify --deep --strict --verbose=2 "$APP"
           # Write to files before grepping: piping into `grep -q` under
           # `set -o pipefail` turns an early exit into SIGPIPE (141), which `!`
