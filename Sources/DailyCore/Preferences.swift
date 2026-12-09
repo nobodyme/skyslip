@@ -5,6 +5,12 @@ public enum ViewMode: String, CaseIterable, Sendable {
     case list, cards
 }
 
+/// Where the app lives: in the notch (or top-centre without one), or as a
+/// menu bar icon when another app occupies the notch.
+public enum Placement: String, CaseIterable, Sendable {
+    case notch, menuBar
+}
+
 /// What the app remembers between launches, in `UserDefaults`.
 public final class Preferences: @unchecked Sendable {
     public static let defaultFeedURL = URL(string: "https://thecuriousengineer.dev/daily/latest.json")!
@@ -17,6 +23,7 @@ public final class Preferences: @unchecked Sendable {
 
     private enum Key {
         static let viewMode = "viewMode"
+        static let placement = "placement"
         static let lastSeenDate = "lastSeenDate"
         static let lastPeekedDate = "lastPeekedDate"
         static let etag = "feedETag"
@@ -31,6 +38,13 @@ public final class Preferences: @unchecked Sendable {
     public var viewMode: ViewMode {
         get { defaults.string(forKey: Key.viewMode).flatMap(ViewMode.init(rawValue:)) ?? .cards }
         set { defaults.set(newValue.rawValue, forKey: Key.viewMode) }
+    }
+
+    /// Explicit placement chosen from the right-click menu. `nil` means automatic:
+    /// notch / top-centre unless another app already occupies the physical notch.
+    public var placement: Placement? {
+        get { defaults.string(forKey: Key.placement).flatMap(Placement.init(rawValue:)) }
+        set { defaults.set(newValue?.rawValue, forKey: Key.placement) }
     }
 
     /// The newest day the person has opened (or hidden for the day).

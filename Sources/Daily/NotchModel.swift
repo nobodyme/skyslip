@@ -32,6 +32,10 @@ final class NotchModel: ObservableObject {
     @Published var viewMode: ViewMode {
         didSet { preferences.viewMode = viewMode }
     }
+    /// Where the app currently lives: in the notch (or top-centre without one),
+    /// or as a menu bar icon (auto-selected when another app occupies the notch,
+    /// or toggled from the right-click menu).
+    @Published var placement: Placement = .notch
     /// Non-nil when the newest visible day is earlier than today's local date
     /// (e.g. Tuesday morning before Tuesday's edition releases at 9:00 AM).
     @Published private(set) var waitingStatus: WaitingStatus?
@@ -85,12 +89,49 @@ final class NotchModel: ObservableObject {
     var mode: Mode { state.mode }
     var feed: Feed? { state.feed }
 
+    /// Top inset inside Peek and Expanded views: clears the physical notch (or
+    /// top-centre menu bar strip) in Notch mode, or uses tight popover padding
+    /// when anchored beneath the menu bar icon.
+    var topInset: CGFloat { placement == .menuBar ? 6 : geometry.notchHeight }
+
+    /// Menu item label for switching placement from the right-click menu.
+    var movePlacementTitle: String {
+        if placement == .menuBar {
+            return geometry.hasNotch ? "Move to Notch" : "Move to Top Center"
+        }
+        return "Move to Menu Bar"
+    }
+
+    /// Saves and applies an explicit user placement choice.
+    func setPlacement(_ next: Placement) {
+        preferences.placement = next
+        guard placement != next else { return }
+        DebugHooks.log("placement \(placement.rawValue) -> \(next.rawValue)")
+        placement = next
+    }
+
+    /// Picks the starting placement at launch: honours any saved user choice;
+    /// otherwise stays in the notch unless another app already occupies it.
+    func resolveInitialPlacement(hasNotch: Bool, competingNotchOwner: String?) {
+        if let saved = preferences.placement {
+            placement = saved
+            DebugHooks.log("placement restored: \(saved.rawValue)")
+            return
+        }
+        if hasNotch, let owner = competingNotchOwner {
+            placement = .menuBar
+            DebugHooks.log("detected competing notch app (\(owner)); starting in menu bar")
+        } else {
+            placement = .notch
+        }
+    }
+
     /// How tall the peek is: its top story, up to 4 lines, plus the heading and
-    /// buttons. Measured by laying out the peek once per top story and notch,
+    /// buttons. Measured by laying out the peek once per top story and top inset,
     /// then reused, since the panel's frame is asked for on every mouse move.
     var peekHeight: CGFloat {
-        guard let day = feed?.latest else { return geometry.notchHeight + 190 }
-        let key = PeekKey(top: (day.topStory ?? day.cards.first)?.item, count: day.count, notchHeight: geometry.notchHeight)
+        guard let day = feed?.latest else { return topInset + 190 }
+        let key = PeekKey(top: (day.topStory ?? day.cards.first)?.item, count: day.count, topInset: topInset)
         if let cached = peekHeightCache, cached.key == key { return cached.height }
         let height = PeekView.height(model: self, day: day)
         peekHeightCache = (key, height)
@@ -100,7 +141,7 @@ final class NotchModel: ObservableObject {
     private struct PeekKey: Equatable {
         let top: Feed.Item?
         let count: Int
-        let notchHeight: CGFloat
+        let topInset: CGFloat
     }
 
     private var peekHeightCache: (key: PeekKey, height: CGFloat)?
@@ -373,13 +414,15 @@ final class NotchModel: ObservableObject {
         dayIndex: Int = 0,
         unread: Bool,
         copied: Bool = false,
-        waitingStatus: WaitingStatus? = nil
+        waitingStatus: WaitingStatus? = nil,
+        placement: Placement = .notch
     ) -> NotchModel {
         let defaults = UserDefaults(suiteName: "daily-preview")!
         defaults.removePersistentDomain(forName: "daily-preview")
         let preferences = Preferences(defaults: defaults)
         preferences.lastSeenDate = unread ? nil : feed.latest.date
         let model = NotchModel(preferences: preferences, client: nil)
+        model.placement = placement
         model.state = NotchState.preview(feed: feed, mode: mode, cardIndex: cardIndex, dayIndex: dayIndex, unread: unread)
         model.viewMode = viewMode
         model.waitingStatus = waitingStatus

@@ -105,6 +105,8 @@ final class DebugHooks {
         case "newer": model.showNewerDay()
         case "today": model.showToday()
         case "hide": model.hideForToday()
+        case "menubar": model.setPlacement(.menuBar)
+        case "notch": model.setPlacement(.notch)
         case "capture": capture("manual")
         case "refresh": Task { await model.refresh() }
         case let clock where clock.hasPrefix("clock:"): setClock(String(clock.dropFirst(6)))
