@@ -76,8 +76,11 @@ final class NotchController {
             .sink { [weak self] phase in self?.updateMonitors(for: phase) }
             .store(in: &cancellables)
         // Open, the panel is List-sized or card-sized, and a little taller while the
-        // "Showing …" line is up. `@Published` sends before it stores, so the size
-        // comes from the values sent, not from the model.
+        // "Showing …" line is up. `@Published` sends in `willSet` (before storing);
+        // resizing the panel synchronously inside `willSet` triggers `NSHostingView`
+        // layout while the old value is still stored, which consumes SwiftUI's
+        // pending redraw and leaves Cards -> List stuck until a second click.
+        // `.receive(on: DispatchQueue.main)` runs after the new values are stored.
         Publishers.CombineLatest3(model.$state, model.$viewMode, model.$waitingStatus.map { $0 != nil })
             .map { [unowned model] state, viewMode, waiting -> CGSize? in
                 guard state.mode == .expanded else { return nil }
@@ -85,9 +88,10 @@ final class NotchController {
             }
             .removeDuplicates()
             .dropFirst()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] size in
-                guard let self, let size else { return }
-                self.fit(size) { self.model.mode == .expanded }
+                guard let self, size != nil, self.model.mode == .expanded else { return }
+                self.fit(NotchLayout.size(for: .expanded, model: self.model)) { [weak self] in self?.model.mode == .expanded }
             }
             .store(in: &cancellables)
         Publishers.CombineLatest(
@@ -148,9 +152,14 @@ final class NotchController {
             innerScrollState = .inactive
         }
 
-        // Open, the size subscription fits the panel: it has the new state's day.
+        // Open, the size subscription fits the panel. For other modes, defer `fit`
+        // out of `@Published`'s `willSet` so the new `state` (and `feed` on first
+        // launch peek) is stored before `panel.setFrame` triggers `NSHostingView` layout.
         if mode != .expanded {
-            fit(NotchLayout.size(for: mode, model: model)) { [weak self] in self?.model.mode == mode }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.model.mode == mode else { return }
+                self.fit(NotchLayout.size(for: mode, model: self.model)) { [weak self] in self?.model.mode == mode }
+            }
         }
         // Safeguard: SwiftUI's animation clock doesn't always run for this panel
         // (just after it appears, or right after it becomes visible), and a stalled
