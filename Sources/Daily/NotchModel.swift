@@ -188,6 +188,7 @@ final class NotchModel: ObservableObject {
     }
 
     func open(_ url: URL) {
+        guard url.isSafeHTTPS else { return }
         clearCopiedPrompt()
         mutate { $0.open(url) }
         syncIdleRetry()
@@ -344,6 +345,7 @@ final class NotchModel: ObservableObject {
                 peekTimer?.cancel()
                 peekTimer = nil
             case .openURL(let url):
+                guard url.isSafeHTTPS else { break }
                 NSWorkspace.shared.open(url)
             }
         }
@@ -359,6 +361,7 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    #if DEBUG
     // MARK: Snapshots
 
     /// A model frozen in one state, for rendering snapshots.
@@ -387,4 +390,5 @@ final class NotchModel: ObservableObject {
         }
         return model
     }
+    #endif
 }

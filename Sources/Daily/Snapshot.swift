@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import DailyCore
 import SwiftUI
@@ -138,3 +139,4 @@ enum Snapshot {
         return PopPolicy.localDayString(for: next, calendar: cal)
     }
 }
+#endif

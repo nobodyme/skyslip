@@ -1,3 +1,4 @@
+import DailyCore
 import Foundation
 
 /// What the app says about itself, read from its Info.plist, so renaming the
@@ -7,6 +8,10 @@ enum Product {
         Bundle.main.object(forInfoDictionaryKey: key) as? String
     }
 
+    private static func httpsURL(_ key: String) -> URL? {
+        string(key).flatMap(URL.init(string:)).flatMap { $0.isSafeHTTPS ? $0 : nil }
+    }
+
     /// `CFBundleName`.
     static let name = string("CFBundleName") ?? "Daily"
 
@@ -14,8 +19,8 @@ enum Product {
     static let version = string("CFBundleShortVersionString") ?? "dev"
 
     /// The GitHub repo, where bug reports go (`DailyRepositoryURL`).
-    static let repository = string("DailyRepositoryURL").flatMap(URL.init(string:))
+    static let repository = httpsURL("DailyRepositoryURL")
 
     /// The product page on the blog (`DailyProductPageURL`).
-    static let productPage = string("DailyProductPageURL").flatMap(URL.init(string:))
+    static let productPage = httpsURL("DailyProductPageURL")
 }
