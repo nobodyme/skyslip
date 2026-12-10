@@ -10,9 +10,10 @@ public enum CardLayout: Equatable, Sendable {
     /// Dense headline fallback for extreme story headlines (> 300 chars) so header
     /// and footer never clip off the card.
     case denseHeadline
-    /// Every prompt, whatever its length: the Prompt Reading Card. The gist leads;
-    /// the prompt sits in a subtle inset surface with a Copy icon in its corner,
-    /// scrolling if it overflows; the @handle and links follow below, as on a story.
+    /// Every prompt, whatever its length, laid out like a story card: the gist is
+    /// the headline, the prompt itself the body (sized by `PromptType`), then the
+    /// @handle and links with a Copy icon at the row's end. A prompt longer than
+    /// `PromptType.maxLines` stops there, under a fade, with "Show full prompt".
     case prompt
 
     /// Character threshold above which a story headline tightens.
@@ -39,36 +40,30 @@ public enum CardLayout: Equatable, Sendable {
     }
 }
 
-/// Decides whether a vertical scroll event over an inner scrollable prompt box
-/// should be handled by that scroll view instead of paging to another card.
-public enum InnerScrollHandoff {
-    /// Tolerance in points before considering a scroll view at its top or bottom edge.
-    public static let edgeTolerance: Double = 1
+/// The size a prompt card sets its prompt at, by the prompt's length: a short
+/// one is read at a glance, so it can be large; a long one steps down so more
+/// of it fits before the cut. Matches the approved "Headline and body" mock.
+public struct PromptType: Equatable, Sendable {
+    /// The prompt's point size.
+    public let size: Double
+    /// Line height as a multiple of `size` (CSS `line-height`).
+    public let lineHeight: Double
 
-    /// True when the scroll view's document is taller than its visible viewport and
-    /// can move further in the direction of `deltaY` (negative `deltaY` scrolls
-    /// content up to reveal text further down; positive reveals text further up).
-    public static func canScroll(
-        visibleMinY: Double,
-        visibleMaxY: Double,
-        documentMinY: Double,
-        documentMaxY: Double,
-        isFlipped: Bool,
-        deltaY: Double
-    ) -> Bool {
-        let viewport = visibleMaxY - visibleMinY
-        let document = documentMaxY - documentMinY
-        guard document > viewport + edgeTolerance, deltaY != 0 else { return false }
+    public init(size: Double, lineHeight: Double) {
+        self.size = size
+        self.lineHeight = lineHeight
+    }
 
-        let readingDown = deltaY < 0
-        if isFlipped {
-            return readingDown
-                ? visibleMaxY < documentMaxY - edgeTolerance
-                : visibleMinY > documentMinY + edgeTolerance
-        } else {
-            return readingDown
-                ? visibleMinY > documentMinY + edgeTolerance
-                : visibleMaxY < documentMaxY - edgeTolerance
+    /// Lines of prompt shown on the card. Past this, the card shows the first
+    /// lines under a fade and "Show full prompt" opens the rest in a sheet.
+    public static let maxLines = 7
+
+    /// Up to 140 characters: 19pt. Up to 300: 17pt. Longer: 15pt.
+    public static func of(_ prompt: String) -> PromptType {
+        switch prompt.count {
+        case ...140: PromptType(size: 19, lineHeight: 1.4)
+        case ...300: PromptType(size: 17, lineHeight: 1.45)
+        default: PromptType(size: 15, lineHeight: 1.52)
         }
     }
 }
