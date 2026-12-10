@@ -599,21 +599,30 @@ struct DailyCards: View {
             }
             .frame(width: Poster.size.width, height: Poster.size.height)
             .animation(.easeOut(duration: 0.22), value: model.cardIndex)
-            KeyHint()
+            KeyHint(model: model)
         }
     }
 }
 
 /// What the arrow keys do, under the poster, as on the blog: "↑ ↓ cards  ← → days".
+/// A key with nowhere to go (↓ on the first card, → on the newest day) is dimmed,
+/// as macOS dims a menu item it can't use, so the row never moves.
 struct KeyHint: View {
+    @ObservedObject var model: NotchModel
+
+    private static let dimmed = 0.3
+
     var body: some View {
+        let state = model.state
+        let up = state.canMoveCard(by: 1), down = state.canMoveCard(by: -1)
+        let older = state.hasOlderDay, newer = state.hasNewerDay
         HStack(spacing: 6) {
-            key("↑")
-            key("↓")
-            Text("cards")
-            key("←").padding(.leading, 8)
-            key("→")
-            Text("days")
+            key("↑", up)
+            key("↓", down)
+            Text("cards").opacity(up || down ? 1 : Self.dimmed)
+            key("←", older).padding(.leading, 8)
+            key("→", newer)
+            Text("days").opacity(older || newer ? 1 : Self.dimmed)
         }
         .font(Theme.heading(12, .regular))
         .foregroundStyle(Theme.muted)
@@ -622,12 +631,13 @@ struct KeyHint: View {
         .accessibilityLabel("Up and down arrows change cards, left and right arrows change days")
     }
 
-    private func key(_ symbol: String) -> some View {
+    private func key(_ symbol: String, _ enabled: Bool) -> some View {
         Text(symbol)
             .font(Theme.heading(11, .regular))
             .padding(.horizontal, 3)
             .frame(minWidth: 18, minHeight: 18)
             .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.border))
+            .opacity(enabled ? 1 : Self.dimmed)
     }
 }
 

@@ -66,6 +66,7 @@ enum Snapshot {
             ("3e2-cards-prompt-long-links", .expanded, .cards, longPromptLinks.card, longPromptLinks.day, false, false, false, nil, .notch),
             ("4a-list-yesterday", .expanded, .list, 0, 1, false, false, false, nil, .notch),
             ("4b-cards-oldest-day", .expanded, .cards, 0, oldest, false, false, false, nil, .notch),
+            ("4b2-cards-middle-day", .expanded, .cards, 1, min(1, oldest), false, false, false, nil, .notch),
             ("4c-cards-oldest-waiting", .expanded, .cards, 0, oldest, false, false, false, waitingSoon, .notch),
             ("5a-menubar-peek", .peek, .cards, 0, 0, true, false, false, nil, .menuBar),
             ("5b-menubar-cards", .expanded, .cards, 0, 0, false, false, false, nil, .menuBar),

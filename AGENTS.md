@@ -25,6 +25,7 @@ A Mac app that shows the blog's Daily AI news in the notch.
 ## Design
 
 - If we are brainstorming a design, create an artifact to show me the diff of before and after with options and your recommendation, then build it based on my suggestions.
+- Make a design artifact an HTML artifact: a claude.ai artifact published from your own HTML (`publish_version` / `publish_files`). Not a Design canvas, where I have to move artboards around to compare them, and not an HTML file left on disk. Put before and after side by side, with buttons to switch between the options and states, so I can see each option against the current app.
 - Before sending a design artifact, open it in the built-in browser and check every before/after frame renders.
 - In design artifacts, mockups should look like the real app: render the states with `--snapshot` rather than redrawing them. Don't leave change markers (dashed outlines, highlights, strike-throughs) on all the time; put them behind a "Highlight changes" toggle that is off by default.
 - When I ask for design suggestions, check how popular apps in the space do it (notch apps, menu bar apps) and include that.
