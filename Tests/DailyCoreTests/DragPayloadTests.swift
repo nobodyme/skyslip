@@ -31,6 +31,14 @@ final class DragPayloadTests: XCTestCase {
         XCTAssertFalse(payload.html?.contains("Why it matters") ?? true)
     }
 
+    func testLinkNameDropsTheClosingFullStop() throws {
+        let sentence = DragPayload(try item(kind: "story", title: "Reverts fell by two thirds."))
+        XCTAssertEqual(sentence.linkName, "Reverts fell by two thirds")
+        XCTAssertEqual(sentence.title, "Reverts fell by two thirds.")
+        XCTAssertEqual(DragPayload(try item(kind: "story", title: "Wait for it...")).linkName, "Wait for it...")
+        XCTAssertEqual(DragPayload(try item(kind: "story", title: "No stop")).linkName, "No stop")
+    }
+
     func testCodeIsPlainInEveryForm() throws {
         let payload = DragPayload(try item(kind: "story", title: "`uv` 1.0 is out"))
         XCTAssertEqual(payload.title, "uv 1.0 is out")

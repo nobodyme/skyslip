@@ -4,7 +4,7 @@ import Foundation
 /// forms other apps read. Each app takes the richest one it understands:
 ///
 /// - a story drops as a link. Finder makes a `.webloc` named after the
-///   headline (`url` and `title`), Notes, Mail, Pages and Slack a link with the
+///   headline (`url` and `linkName`), Notes, Mail, Pages and Slack a link with the
 ///   headline as its text (`html`), and a plain-text editor or Terminal
 ///   "Headline — https://…" (`plainText`).
 /// - a prompt drops as its text, without the quotes drawn round it or the
@@ -22,6 +22,11 @@ public struct DragPayload: Equatable, Sendable {
     public var plainText: String
     /// `<a href="…">Headline</a>` for a story.
     public var html: String?
+    /// The headline without its closing full stop, for the name of the link:
+    /// Finder adds ".webloc" to it, and "thirds..webloc" looks like a mistake.
+    public var linkName: String {
+        title.hasSuffix(".") && !title.hasSuffix("..") ? String(title.dropLast()) : title
+    }
 
     public init(_ item: Feed.Item) {
         let title = Self.plain(item.title)

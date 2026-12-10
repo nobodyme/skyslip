@@ -49,8 +49,8 @@ final class DragOut: NSObject, NSDraggingSource {
             // Finder: a .webloc named after the headline. Safari and WebKit apps
             // read the title from the list form.
             item.setString(url.absoluteString, forType: .URL)
-            item.setString(payload.title, forType: NSPasteboard.PasteboardType("public.url-name"))
-            item.setPropertyList([[url.absoluteString], [payload.title]], forType: NSPasteboard.PasteboardType("WebURLsWithTitlesPboardType"))
+            item.setString(payload.linkName, forType: NSPasteboard.PasteboardType("public.url-name"))
+            item.setPropertyList([[url.absoluteString], [payload.linkName]], forType: NSPasteboard.PasteboardType("WebURLsWithTitlesPboardType"))
         }
         if let html = payload.html {
             item.setString(html, forType: .html)
