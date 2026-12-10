@@ -13,8 +13,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/notch-demo-dark.svg">
-    <img src="docs/notch-demo-light.svg" width="632" alt="A MacBook's notch growing small wings with the day's section colours and a count, dropping down with the top story, then opening the day as a list, scrolling, switching to cards and moving to the next card">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/notch-demo-dark.gif">
+    <img src="docs/notch-demo-light.gif" width="632" alt="A MacBook's notch growing small wings with the day's section colours and a count, dropping down with the top story, then opening the day as a list, switching to cards, flicking through to a prompt card and opening its full prompt">
   </picture>
 </p>
 
