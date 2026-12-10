@@ -1,18 +1,29 @@
 import Foundation
 
-/// Turns scroll events in Cards into card moves: one card per swipe, like the
-/// blog's snapping feed.
+/// Turns scroll events into page moves: one card per up-or-down swipe, like the
+/// blog's snapping feed, and one day per sideways swipe, like ← and →.
 ///
 /// A trackpad (or Magic Mouse) swipe is one gesture: it begins, changes while
 /// the fingers move, ends when they lift, and then momentum keeps sending
 /// events for a second or more. However long or hard the swipe, it moves one
-/// card. Momentum counts only for a quick flick that hadn't moved a card
-/// before the fingers lifted.
+/// card or one day. Momentum counts only for a quick flick that hadn't moved
+/// before the fingers lifted. A swipe keeps to the direction it first moved in,
+/// so a slightly diagonal swipe up never changes the day, and a sideways one
+/// never flips a card.
 ///
-/// A mouse wheel has no gestures: each turn moves one card, a short pause
-/// apart, so spinning it doesn't fly through the day.
+/// A mouse wheel has no gestures: each turn moves one card (or one day, for a
+/// sideways wheel or Shift-scroll), a short pause apart, so spinning it doesn't
+/// fly through the day.
 public struct ScrollPager: Sendable {
     public enum Move: Equatable, Sendable { case next, previous }
+    public enum DayMove: Equatable, Sendable { case older, newer }
+
+    public enum Page: Equatable, Sendable {
+        case card(Move)
+        case day(DayMove)
+    }
+
+    public enum Axis: Equatable, Sendable { case vertical, horizontal }
 
     public enum Phase: Equatable, Sendable {
         /// The fingers touched down: a new swipe.
@@ -29,16 +40,20 @@ public struct ScrollPager: Sendable {
 
     /// How far a swipe goes before it moves a card, in points.
     public static let swipeDistance: Double = 28
+    /// How far a sideways swipe goes before it changes the day, in points. A
+    /// little further than a card: a new day is a bigger jump.
+    public static let daySwipeDistance: Double = 40
     /// The pause between wheel moves, in seconds.
     public static let wheelPause: TimeInterval = 0.3
 
     private enum SwipeState: Equatable, Sendable {
         /// No active trackpad swipe.
         case idle
-        /// Accumulating movement (or coasting from a quick flick) before the threshold.
-        case tracking(distance: Double)
-        /// This swipe already moved a card; ignore remaining movement and momentum.
-        case moved
+        /// Accumulating movement (or coasting from a quick flick) before the
+        /// threshold. `axis` is nil until the swipe first moves.
+        case tracking(axis: Axis?, distance: Double)
+        /// This swipe already moved; ignore remaining movement and momentum.
+        case moved(Axis)
     }
 
     private var swipe: SwipeState = .idle
@@ -46,32 +61,64 @@ public struct ScrollPager: Sendable {
 
     public init() {}
 
+    /// The direction the current swipe keeps to, once it has moved.
+    public var axis: Axis? {
+        switch swipe {
+        case .idle: return nil
+        case .tracking(let axis, _): return axis
+        case .moved(let axis): return axis
+        }
+    }
+
     /// Clears any in-progress swipe or wheel cooldown (e.g. when leaving Cards).
     public mutating func reset() {
         swipe = .idle
         lastWheelMove = -.infinity
     }
 
-    /// `deltaY` is the scroll's vertical movement: negative scrolls the content
-    /// up, which brings the next card. `time` is when it arrived, in seconds (any steady clock).
-    public mutating func handle(phase: Phase, deltaY: Double, time: TimeInterval) -> Move? {
+    /// `deltaX` and `deltaY` are the scroll's movement as macOS reports it
+    /// (`scrollingDeltaX/Y`): negative `deltaY` scrolls the content up, which
+    /// brings the next card; positive `deltaX` pushes the content right, which
+    /// brings the older day in from the left, as "‹ Sat" sits on the left.
+    /// `time` is when it arrived, in seconds (any steady clock).
+    public mutating func handle(phase: Phase, deltaX: Double, deltaY: Double, time: TimeInterval) -> Page? {
         switch phase {
         case .wheel:
-            guard deltaY != 0, time - lastWheelMove >= Self.wheelPause else { return nil }
+            guard deltaX != 0 || deltaY != 0, time - lastWheelMove >= Self.wheelPause else { return nil }
             lastWheelMove = time
-            return deltaY < 0 ? .next : .previous
+            return Self.page(axis: Self.axis(deltaX: deltaX, deltaY: deltaY), distance: abs(deltaX) > abs(deltaY) ? deltaX : deltaY)
         case .began:
-            swipe = .tracking(distance: 0)
+            swipe = .tracking(axis: nil, distance: 0)
         case .changed, .ended, .momentum:
             break
         }
-        guard case .tracking(let accumulated) = swipe else { return nil }
-        let distance = accumulated + deltaY
-        guard abs(distance) > Self.swipeDistance else {
-            swipe = .tracking(distance: distance)
+        guard case .tracking(var axis, let accumulated) = swipe else { return nil }
+        if axis == nil, deltaX != 0 || deltaY != 0 { axis = Self.axis(deltaX: deltaX, deltaY: deltaY) }
+        guard let axis else { return nil }
+        let distance = accumulated + (axis == .horizontal ? deltaX : deltaY)
+        let threshold = axis == .horizontal ? Self.daySwipeDistance : Self.swipeDistance
+        guard abs(distance) > threshold else {
+            swipe = .tracking(axis: axis, distance: distance)
             return nil
         }
-        swipe = .moved
-        return distance < 0 ? .next : .previous
+        swipe = .moved(axis)
+        return Self.page(axis: axis, distance: distance)
+    }
+
+    /// Up and down only, for a card move.
+    public mutating func handle(phase: Phase, deltaY: Double, time: TimeInterval) -> Move? {
+        guard case .card(let move) = handle(phase: phase, deltaX: 0, deltaY: deltaY, time: time) else { return nil }
+        return move
+    }
+
+    private static func axis(deltaX: Double, deltaY: Double) -> Axis {
+        abs(deltaX) > abs(deltaY) ? .horizontal : .vertical
+    }
+
+    private static func page(axis: Axis, distance: Double) -> Page {
+        switch axis {
+        case .vertical: return .card(distance < 0 ? .next : .previous)
+        case .horizontal: return .day(distance > 0 ? .older : .newer)
+        }
     }
 }

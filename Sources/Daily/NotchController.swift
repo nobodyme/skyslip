@@ -455,7 +455,8 @@ final class NotchController {
     /// previous one back down, like a phone feed, unless the arrows are switched
     /// from the menu (`CardArrowKeys`). ←/→ move between days and T jumps back
     /// to today. These are the blog's keys.
-    /// A swipe or the scroll wheel pages the cards too, one card per swipe.
+    /// A swipe or the scroll wheel pages the cards too, one card per swipe, and
+    /// a sideways swipe changes the day, in Cards and List.
     /// Other keys do nothing, quietly: nothing in the panel takes typing, so
     /// passing them on would only make macOS beep. ⌘ shortcuts still go through.
     private func handle(_ event: NSEvent) -> NSEvent? {
@@ -479,18 +480,38 @@ final class NotchController {
             }
             return nil
         }
-        guard event.type == .scrollWheel, model.viewMode == .cards else { return event }
+        guard event.type == .scrollWheel else { return event }
         let phase = Self.scrollPhase(of: event)
+        let time = ProcessInfo.processInfo.systemUptime
+        guard model.viewMode == .cards else {
+            // List scrolls itself up and down; a sideways swipe changes the day.
+            if case .day(let day) = scrollPager.handle(phase: phase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, time: time) {
+                moveDay(day)
+            }
+            return event
+        }
         if shouldLetInnerScrollHandle(event, phase: phase) {
             return event
         }
-        // Ignore predominantly horizontal deltas so sideways trackpad motion doesn't
-        // flip cards, while still letting `.began` reset the pager for the swipe.
-        let deltaY = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? 0 : event.scrollingDeltaY
-        if let move = scrollPager.handle(phase: phase, deltaY: deltaY, time: ProcessInfo.processInfo.systemUptime) {
-            moveCard(move)
+        switch scrollPager.handle(phase: phase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, time: time) {
+        case .card(let move): moveCard(move)
+        case .day(let day): moveDay(day)
+        case nil: break
         }
         return nil
+    }
+
+    /// A sideways swipe is ← or →, except that it stays in the notch: past the
+    /// oldest day here it stops, where "‹" would open the blog in the browser.
+    private func moveDay(_ day: ScrollPager.DayMove) {
+        if debugHooks != nil { DebugHooks.log("swipe day \(day)") }
+        switch day {
+        case .newer:
+            model.showNewerDay()
+        case .older:
+            guard let feed = model.feed, case .day = feed.older(than: model.state.dayIndex) else { return }
+            model.showOlderDay()
+        }
     }
 
     private func moveCard(_ move: ScrollPager.Move) {
@@ -506,13 +527,15 @@ final class NotchController {
     /// the next fresh swipe chains straight to card paging.
     private func shouldLetInnerScrollHandle(_ event: NSEvent, phase: ScrollPager.Phase) -> Bool {
         let deltaY = Double(event.scrollingDeltaY)
+        // A sideways swipe changes the day, even over a scrolling prompt.
+        let sideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
         switch phase {
         case .wheel:
             innerScrollState = .inactive
-            guard let sv = innerScrollView(for: event) else { return false }
+            guard !sideways, let sv = innerScrollView(for: event) else { return false }
             return canInnerScroll(sv, deltaY: deltaY)
         case .began:
-            guard let sv = innerScrollView(for: event), isOverflowing(sv) else {
+            guard !sideways, let sv = innerScrollView(for: event), isOverflowing(sv) else {
                 innerScrollState = .paging
                 return false
             }
@@ -529,8 +552,8 @@ final class NotchController {
         case .changed:
             switch innerScrollState {
             case .deciding:
-                guard deltaY != 0 else { return true }
-                if let sv = innerScrollView(for: event), canInnerScroll(sv, deltaY: deltaY) {
+                guard deltaY != 0 || sideways else { return true }
+                if !sideways, let sv = innerScrollView(for: event), canInnerScroll(sv, deltaY: deltaY) {
                     innerScrollState = .active
                     return true
                 }

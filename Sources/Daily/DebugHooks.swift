@@ -13,7 +13,7 @@ import DailyCore
 ///   scripts/debug.sh key:up | key:down | key:left | key:right | key:t | key:esc
 ///   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 ///   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (press, move dy points down (negative is up) over ms, release)
-///   scripts/debug.sh swipe:up | swipe:down | swipe:flick | wheel:up | wheel:down
+///   scripts/debug.sh swipe:up | swipe:down | swipe:left | swipe:right | swipe:flick | wheel:up | wheel:down
 ///   scripts/debug.sh menu | about | bug-url
 ///
 /// `menu` right-clicks the middle of the panel, captures the menu that opens
@@ -192,8 +192,11 @@ final class DebugHooks {
     /// One trackpad swipe, as macOS sends it: the fingers move for about half a
     /// second, lift, and momentum carries on for a second and a half. "up"
     /// scrolls the content up (the next card), "flick" is a short quick one.
+    /// "left" and "right" are the fingers moving sideways: right pushes the
+    /// content right, bringing the older day.
     private func swipe(_ kind: String) {
-        let sign: Double = kind == "down" ? 1 : -1
+        let sign: Double = kind == "down" || kind == "right" ? 1 : -1
+        let sideways = kind == "left" || kind == "right"
         // (scroll phase, momentum phase, delta): CGScrollPhase began 1, changed 2,
         // ended 4; CGMomentumScrollPhase begin 1, continue 2, end 3.
         var events: [(scroll: Int64, momentum: Int64, delta: Double)] = []
@@ -209,7 +212,7 @@ final class DebugHooks {
         events.append((0, 3, 0))
         for (index, event) in events.enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.016 * Double(index)) {
-                guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(event.delta), wheel2: 0, wheel3: 0) else { return }
+                guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: sideways ? 2 : 1, wheel1: sideways ? 0 : Int32(event.delta), wheel2: sideways ? Int32(event.delta) : 0, wheel3: 0) else { return }
                 cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
                 cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: event.scroll)
                 cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: event.momentum)

@@ -13,9 +13,11 @@ enum Theme {
     static let unreadDot = Color(hex: "#F06A24")
     static let copiedGreen = Color(hex: "#3FB950")
 
-    /// The blog's headings are `"Inter UI", sans-serif`, and it doesn't ship the
-    /// font, so a Mac without Inter UI shows the browser's sans-serif: Helvetica.
-    /// Same here, so headings match what people see on the blog.
+    /// The blog's headings used to be `"Inter UI", sans-serif` with no font
+    /// shipped, so a Mac without Inter UI showed the browser's sans-serif:
+    /// Helvetica. The pill, the card labels, the card number and the key hints
+    /// are still set that way. The blog ships Inter now, and List has moved to
+    /// the system font (`ItemSizes`), the closest face a Mac has.
     private static let headingFamily: String = {
         NSFontManager.shared.availableFontFamilies.contains("Inter UI") ? "Inter UI" : "Helvetica"
     }()
