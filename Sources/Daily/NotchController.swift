@@ -461,6 +461,9 @@ final class NotchController {
     /// passing them on would only make macOS beep. ⌘ shortcuts still go through.
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard model.mode == .expanded, event.window === panel || event.window == nil else { return event }
+        // While a story is being dragged out, keys and swipes belong to the drag
+        // (Esc cancels it): they don't page, change days or close the panel.
+        guard !model.isDraggingOut else { return event }
         if event.type == .keyDown {
             if event.modifierFlags.contains(.command) { return event }
             if !event.modifierFlags.intersection([.control, .option]).isEmpty { return nil }

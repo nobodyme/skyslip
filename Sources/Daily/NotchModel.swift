@@ -48,6 +48,9 @@ final class NotchModel: ObservableObject {
     @Published private(set) var waitingStatus: WaitingStatus?
     /// The prompt just copied, for 2 seconds, so its button can say so.
     @Published private(set) var copiedPrompt: String?
+    /// The story or prompt being dragged out of the notch, which stays where it
+    /// is, dimmed, until the drag ends.
+    @Published private(set) var draggedItem: Feed.Item?
     @Published var geometry: NotchGeometry = .preview
     /// Bumped to rebuild the views from scratch (see NotchController's occlusion handling).
     @Published var renderToken = 0
@@ -85,6 +88,7 @@ final class NotchModel: ObservableObject {
     private var midnightTimer: Task<Void, Never>?
     private var copiedTimer: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
+    private var dragOut: DragOut?
 
     init(preferences: Preferences, client: FeedClient?) {
         self.preferences = preferences
@@ -300,6 +304,27 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    /// Starts dragging `card` out of the notch, from the mouse drag being
+    /// handled now. Only from the pulled-down day, which stays open until the
+    /// drag ends: nothing collapses it meanwhile, as no click lands outside.
+    /// Returns false if no drag started.
+    @discardableResult func beginDragOut(_ card: Card, from view: String) -> Bool {
+        guard mode == .expanded, dragOut == nil else { return false }
+        guard let source = DragOut.begin(card, ended: { [weak self] operation in self?.endDragOut(operation) }) else { return false }
+        dragOut = source
+        draggedItem = card.item
+        DebugHooks.log("drag-out began: card \(card.id + 1) (\(card.item.kind)) from \(view)")
+        return true
+    }
+
+    private func endDragOut(_ operation: NSDragOperation) {
+        DebugHooks.log("drag-out ended: \(operation.isEmpty ? "cancelled" : "dropped") (mode=\(mode))")
+        dragOut = nil
+        draggedItem = nil
+    }
+
+    var isDraggingOut: Bool { dragOut != nil }
+
     /// A link in the panel: opens the URL and hides the panel.
     func follow(_ url: URL) {
         open(url)
@@ -444,7 +469,8 @@ final class NotchModel: ObservableObject {
         unread: Bool,
         copied: Bool = false,
         waitingStatus: WaitingStatus? = nil,
-        placement: Placement = .notch
+        placement: Placement = .notch,
+        draggedCard: Int? = nil
     ) -> NotchModel {
         let defaults = UserDefaults(suiteName: "daily-preview")!
         defaults.removePersistentDomain(forName: "daily-preview")
@@ -459,6 +485,9 @@ final class NotchModel: ObservableObject {
             // Cards: the card shown. List: the first prompt.
             let card = viewMode == .cards && model.cards.indices.contains(cardIndex) ? model.cards[cardIndex] : model.cards.first { $0.item.isPrompt }
             model.copiedPrompt = card?.item.title
+        }
+        if let draggedCard, model.cards.indices.contains(draggedCard) {
+            model.draggedItem = model.cards[draggedCard].item
         }
         return model
     }
