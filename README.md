@@ -29,6 +29,7 @@ https://github.com/user-attachments/assets/7083bf37-7429-4e5b-b630-56eca99e4662
 </br>
 
 - **Never in your way.** It shows up once each morning with the top story and hides with one click (*Hide for today*).
+- **Drag it out to keep it.** Drag a story from the notch into Notes, Mail, Slack or a Finder folder, and it lands as a link with its headline. A prompt lands as its text.
 - **Nothing to set up.** No account, no settings, no API key and no permissions to grant. It opens at login and works offline, from the last day it fetched.
 - **Curated by AI.** Each morning's picks are gathered and curated by Grok, with every item linking straight to the source.
 
