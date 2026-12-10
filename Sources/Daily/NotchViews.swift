@@ -1090,12 +1090,14 @@ struct Poster: View {
         DragGesture(minimumDistance: 0)
             .updating($isGestureActive) { _, active, _ in active = true }
             .onChanged { value in
+                // Out of the notch already: the drag session has the mouse now,
+                // and the poster stays at rest whatever SwiftUI still reports.
+                guard !model.isDraggingOut else { return }
                 let dy = value.translation.height
                 if case .idle = drag {
                     dragToken += 1
                     intent = .press
                 }
-                // Out of the notch already: the drag session has the mouse now.
                 guard intent != .dragOut else { return }
                 intent = DragIntent.of(dx: value.translation.width, dy: dy,
                                        isOutsidePanel: !model.isPointerOverPanel(),
@@ -1122,7 +1124,7 @@ struct Poster: View {
             }
             .onEnded { value in
                 // Taken out of the notch: the drop or cancel is the drag session's.
-                if intent == .dragOut {
+                if intent == .dragOut || model.isDraggingOut {
                     intent = .press
                     return
                 }
