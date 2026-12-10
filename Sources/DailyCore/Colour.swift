@@ -35,6 +35,19 @@ public struct RGB: Equatable, Sendable {
         return lab.rgb
     }
 
+    /// The colour at another OKLCH lightness, its chroma scaled, its hue kept:
+    /// CSS `oklch(from <colour> <lightness> calc(c * <chromaScale>) h)`.
+    /// Channels that land outside sRGB are clipped.
+    public func withLightness(_ lightness: Double, chromaScale: Double) -> RGB {
+        var lab = OKLab(self)
+        lab.l = lightness
+        lab.a *= chromaScale
+        lab.b *= chromaScale
+        let rgb = lab.rgb
+        func clip(_ v: Double) -> Double { min(max(v, 0), 1) }
+        return RGB(r: clip(rgb.r), g: clip(rgb.g), b: clip(rgb.b))
+    }
+
     /// The share kept in dark mode (`--daily-fm` in the blog's index.css).
     public static let darkModeMix = 0.86
 

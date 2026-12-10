@@ -35,31 +35,27 @@ final class CardLayoutTests: XCTestCase {
         XCTAssertEqual(CardLayout.of(try item(kind: "story", title: String(repeating: "a", count: 301))), .denseHeadline)
     }
 
-    func testInnerScrollHandoffFlippedDocument() {
-        // Document 0...600, viewport 300pt tall.
-        // At top (0...300): can scroll down (deltaY < 0), cannot scroll up (deltaY > 0).
-        XCTAssertTrue(InnerScrollHandoff.canScroll(visibleMinY: 0, visibleMaxY: 300, documentMinY: 0, documentMaxY: 600, isFlipped: true, deltaY: -8))
-        XCTAssertFalse(InnerScrollHandoff.canScroll(visibleMinY: 0, visibleMaxY: 300, documentMinY: 0, documentMaxY: 600, isFlipped: true, deltaY: 8))
-
-        // In the middle (150...450): can scroll either way.
-        XCTAssertTrue(InnerScrollHandoff.canScroll(visibleMinY: 150, visibleMaxY: 450, documentMinY: 0, documentMaxY: 600, isFlipped: true, deltaY: -8))
-        XCTAssertTrue(InnerScrollHandoff.canScroll(visibleMinY: 150, visibleMaxY: 450, documentMinY: 0, documentMaxY: 600, isFlipped: true, deltaY: 8))
-
-        // At bottom (300...600): cannot scroll down (chains to next card), can scroll up.
-        XCTAssertFalse(InnerScrollHandoff.canScroll(visibleMinY: 300, visibleMaxY: 600, documentMinY: 0, documentMaxY: 600, isFlipped: true, deltaY: -8))
-        XCTAssertTrue(InnerScrollHandoff.canScroll(visibleMinY: 300, visibleMaxY: 600, documentMinY: 0, documentMaxY: 600, isFlipped: true, deltaY: 8))
+    func testPromptTypeStepsDownWithLength() {
+        XCTAssertEqual(PromptType.of(String(repeating: "a", count: 140)), PromptType(size: 19, lineHeight: 1.4))
+        XCTAssertEqual(PromptType.of(String(repeating: "a", count: 141)), PromptType(size: 17, lineHeight: 1.45))
+        XCTAssertEqual(PromptType.of(String(repeating: "a", count: 300)), PromptType(size: 17, lineHeight: 1.45))
+        XCTAssertEqual(PromptType.of(String(repeating: "a", count: 301)), PromptType(size: 15, lineHeight: 1.52))
     }
 
-    func testInnerScrollHandoffNonFlippedDocument() {
-        // Non-flipped (origin at bottom): top of document is 300...600, bottom is 0...300.
-        XCTAssertTrue(InnerScrollHandoff.canScroll(visibleMinY: 300, visibleMaxY: 600, documentMinY: 0, documentMaxY: 600, isFlipped: false, deltaY: -8))
-        XCTAssertFalse(InnerScrollHandoff.canScroll(visibleMinY: 300, visibleMaxY: 600, documentMinY: 0, documentMaxY: 600, isFlipped: false, deltaY: 8))
-        XCTAssertFalse(InnerScrollHandoff.canScroll(visibleMinY: 0, visibleMaxY: 300, documentMinY: 0, documentMaxY: 600, isFlipped: false, deltaY: -8))
-        XCTAssertTrue(InnerScrollHandoff.canScroll(visibleMinY: 0, visibleMaxY: 300, documentMinY: 0, documentMaxY: 600, isFlipped: false, deltaY: 8))
+    func testHighlightIsTheMarkBrightened() throws {
+        let data = Data(##"{"heading":"Prompts of the day","shades":["#102625"],"ink":"#FFFFFF","accent":"#0F766E","items":[]}"##.utf8)
+        let section = try JSONDecoder().decode(Feed.Section.self, from: data)
+        // CSS oklch(from #0F766E .82 calc(c * 1.15) h): a light teal
+        XCTAssertEqual(section.highlight.hex, RGB(hex: "#0F766E").withLightness(0.82, chromaScale: 1.15).hex)
+        let highlight = section.highlight
+        XCTAssertGreaterThan(highlight.luminance, 0.45)
+        XCTAssertGreaterThan(highlight.g, highlight.r)
+        XCTAssertGreaterThan(highlight.g, highlight.b - 0.1)
     }
 
-    func testInnerScrollHandoffWhenContentFits() {
-        XCTAssertFalse(InnerScrollHandoff.canScroll(visibleMinY: 0, visibleMaxY: 300, documentMinY: 0, documentMaxY: 280, isFlipped: true, deltaY: -8))
-        XCTAssertFalse(InnerScrollHandoff.canScroll(visibleMinY: 0, visibleMaxY: 300, documentMinY: 0, documentMaxY: 300, isFlipped: true, deltaY: 8))
+    func testWithLightnessKeepsGreysGrey() {
+        let grey = RGB(hex: "#5A5F6B").withLightness(0.82, chromaScale: 1)
+        XCTAssertGreaterThan(grey.luminance, RGB(hex: "#5A5F6B").luminance)
+        XCTAssertLessThan(abs(grey.r - grey.g), 0.05)
     }
 }

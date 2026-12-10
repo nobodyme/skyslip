@@ -225,4 +225,57 @@ final class NotchStateTests: XCTestCase {
             XCTAssertEqual(state.phase, .expanded)
         }
     }
+
+    /// Two days of three prompts each.
+    private func makePromptFeed() -> Feed {
+        var feed = makeFeed()
+        for d in feed.days.indices {
+            for i in feed.days[d].sections[0].items.indices { feed.days[d].sections[0].items[i].kind = "prompt" }
+        }
+        return feed
+    }
+
+    func testPromptSheetOpensOnlyOverAPromptOnTheExpandedDay() {
+        var state = NotchState(lastSeenDate: "2026-11-29", lastPeekedDate: "2026-11-29")
+        _ = state.receive(makeFeed(), canPop: true)
+        _ = state.expand()
+        state.openPromptSheet()
+        XCTAssertFalse(state.isPromptSheetOpen, "a story card has no sheet")
+
+        state = NotchState(lastSeenDate: "2026-11-29", lastPeekedDate: "2026-11-29")
+        _ = state.receive(makePromptFeed(), canPop: true)
+        state.openPromptSheet()
+        XCTAssertFalse(state.isPromptSheetOpen, "not while the day is put away")
+        _ = state.expand()
+        state.openPromptSheet()
+        XCTAssertTrue(state.isPromptSheetOpen)
+        state.closePromptSheet()
+        XCTAssertFalse(state.isPromptSheetOpen)
+    }
+
+    func testPromptSheetClosesWhenTheCardOrDayChanges() {
+        var state = NotchState(lastSeenDate: "2026-11-29", lastPeekedDate: "2026-11-29")
+        _ = state.receive(makePromptFeed(), canPop: true)
+        _ = state.expand()
+
+        state.openPromptSheet()
+        XCTAssertFalse(state.moveCard(by: -1), "nowhere to go")
+        XCTAssertTrue(state.isPromptSheetOpen, "a move that goes nowhere keeps it open")
+        state.moveCard(by: 1)
+        XCTAssertFalse(state.isPromptSheetOpen)
+
+        state.openPromptSheet()
+        _ = state.showOlderDay()
+        XCTAssertFalse(state.isPromptSheetOpen)
+
+        state.openPromptSheet()
+        state.showToday()
+        XCTAssertFalse(state.isPromptSheetOpen)
+
+        state.openPromptSheet()
+        _ = state.collapse()
+        XCTAssertFalse(state.isPromptSheetOpen)
+        _ = state.expand()
+        XCTAssertFalse(state.isPromptSheetOpen, "reopening the day starts with the sheet shut")
+    }
 }
