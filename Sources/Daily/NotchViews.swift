@@ -23,6 +23,8 @@ struct NotchRootView: View {
         // does between modes, and when the "Showing …" line comes or goes.
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.viewMode)
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.showsWaitingLine)
+        // The player comes and goes: the pill stays up while a day is read aloud.
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.listening != nil)
         .environment(\.openURL, OpenURLAction { url in
             model.follow(url)
             return .handled
@@ -31,12 +33,14 @@ struct NotchRootView: View {
     }
 
     private var notchBody: some View {
-        let size = model.mode == .hidden
+        // Put away while a day is read aloud, it's the pill, not the bare notch.
+        let bare = model.mode == .hidden && model.listening == nil
+        let size = bare
             ? CGSize(width: model.geometry.notchWidth, height: model.geometry.notchHeight)
             : NotchLayout.size(for: model.mode, model: model)
         let shape = NotchShape(radius: NotchLayout.cornerRadius(for: model.mode, placement: .notch))
         return ZStack(alignment: .top) {
-            if model.mode != .hidden || model.geometry.hasNotch {
+            if !bare || model.geometry.hasNotch {
                 shape.fill(Color.black)
             }
             content
@@ -65,13 +69,22 @@ struct NotchRootView: View {
 
     @ViewBuilder private var content: some View {
         if let feed = model.feed {
-            switch model.mode {
-            case .hidden: Color.clear
-            case .pill: PillView(model: model, day: feed.latest)
-            case .peek: PeekView(model: model, day: feed.latest)
-            case .expanded:
-                if let day = model.day { ExpandedView(model: model, feed: feed, day: day) }
+            if let listening = model.listening, model.placement == .notch, model.mode == .hidden || model.mode == .pill {
+                // One view for both, so hovering it doesn't fade it out and in again.
+                ListenPill(model: model, listening: listening)
+            } else {
+                modeContent(feed)
             }
+        }
+    }
+
+    @ViewBuilder private func modeContent(_ feed: Feed) -> some View {
+        switch model.mode {
+        case .hidden: Color.clear
+        case .pill: PillView(model: model, day: feed.latest)
+        case .peek: PeekView(model: model, day: feed.latest)
+        case .expanded:
+            if let day = model.day { ExpandedView(model: model, feed: feed, day: day) }
         }
     }
 }
@@ -85,6 +98,12 @@ struct NotchMenu: View {
         Button("Check for news now") { Task { await model.refresh() } }
         if let day = model.day {
             Button("Open \(DayFormat.weekday(day.date)) on the blog") { model.open(day.url) }
+        }
+        if let listening = model.listening {
+            Button(listening.isPaused ? "Resume Listening" : "Pause Listening") { model.toggleListening() }
+            Button("Stop Listening") { model.stopListening() }
+        } else if let day = model.day {
+            Button("Listen to \(DayFormat.weekday(day.date))") { model.listen() }
         }
         Toggle("Open at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.setEnabled($0) }))
         Button(model.movePlacementTitle) {
@@ -259,7 +278,14 @@ struct ExpandedView: View {
                 .padding(.top, model.topInset + NotchLayout.Cards.navTop)
                 .padding(.bottom, NotchLayout.Cards.navBottom)
             switch model.viewMode {
-            case .list: DailyList(model: model, day: day)
+            case .list:
+                DailyList(model: model, day: day)
+                if let listening = model.listening {
+                    PlayerBar(model: model, listening: listening)
+                        .padding(.horizontal, NotchLayout.Cards.inset)
+                        .padding(.top, 6)
+                        .padding(.bottom, NotchLayout.Cards.inset - 6)
+                }
             case .cards: DailyCards(model: model, day: day)
             }
         }
@@ -282,6 +308,9 @@ struct DayNav: View {
                 older
                 Spacer()
                 HStack(spacing: 14) {
+                    if model.listening == nil {
+                        ListenButton(model: model, compact: model.viewMode == .cards && model.dayIndex >= 2)
+                    }
                     if let newer = feed.newer(than: model.dayIndex) {
                         link("\(DayFormat.weekdayShort(feed.days[newer].date)) ›", help: "Next day, \(label(feed.days[newer].date)) (→)") { model.showNewerDay() }
                     }
@@ -350,19 +379,35 @@ struct DailyList: View {
 
     var body: some View {
         if isSnapshot {
-            if snapshotListEnd {
-                // The panel's height, with the List's end at the bottom of it
-                GeometryReader { space in
-                    content.fixedSize(horizontal: false, vertical: true)
-                        .frame(width: space.size.width, height: space.size.height, alignment: .bottom)
-                }
-                .clipped()
-            } else {
-                content.frame(maxHeight: .infinity, alignment: .top).clipped()
+            // The panel's height (less the player's, while a day is read aloud),
+            // with the List's start or end in it
+            GeometryReader { space in
+                content.fixedSize(horizontal: false, vertical: true)
+                    .frame(width: space.size.width, height: space.size.height, alignment: snapshotListEnd ? .bottom : .top)
             }
+            .clipped()
         } else {
-            ScrollView { content }.scrollIndicators(.never)
+            ScrollViewReader { reader in
+                ScrollView { content }
+                    .scrollIndicators(.never)
+                    // Follows the story being read aloud, as Cards does.
+                    .onChange(of: model.listening?.current?.card) { _, card in
+                        guard let card else { return }
+                        withAnimation(.easeInOut(duration: 0.35)) { reader.scrollTo(card, anchor: UnitPoint(x: 0, y: 0.25)) }
+                    }
+            }
         }
+    }
+
+    /// The card number of each section's first item.
+    private var sectionStarts: [String: Int] {
+        var starts: [String: Int] = [:]
+        var count = 0
+        for section in day.sections {
+            starts[section.heading] = count
+            count += section.items.count
+        }
+        return starts
     }
 
     private var content: some View {
@@ -398,13 +443,17 @@ struct DailyList: View {
                 }
                 .padding(.bottom, 14)
 
+                let starts = sectionStarts
+                let reading = model.listening?.current?.card
                 ForEach(day.sections) { section in
                     Section {
                         // IDs must be unique across the whole stack, not just the section,
-                        // or the lazy stack draws only one of two rows that share one.
-                        ForEach(section.items.indices.map { ("\(section.heading)-\($0)", section.items[$0]) }, id: \.0) { _, item in
-                            ItemRow(model: model, item: item, colour: section.shades.first ?? "#8B949E")
+                        // or the lazy stack draws only one of two rows that share one:
+                        // the card's number in the day.
+                        ForEach(section.items.indices.map { ((starts[section.heading] ?? 0) + $0, section.items[$0]) }, id: \.0) { card, item in
+                            ItemRow(model: model, item: item, colour: section.shades.first ?? "#8B949E", isBeingRead: card == reading)
                                 .padding(.bottom, 28)
+                                .id(card)
                         }
                     } header: {
                         Text(section.heading.uppercased()).kerning(0.6)
@@ -430,6 +479,8 @@ struct ItemRow: View {
     @ObservedObject var model: NotchModel
     let item: Feed.Item
     let colour: String
+    /// Being read aloud: its bullet is a waveform in the section's colour.
+    var isBeingRead = false
 
     var body: some View {
         if item.isPrompt {
@@ -441,9 +492,7 @@ struct ItemRow: View {
 
     private var storyRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Circle()
-                .fill(Theme.dark(colour))
-                .frame(width: 6, height: 6)
+            bullet
                 .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
             Text(paragraph)
                 .tint(Theme.muted)
@@ -454,13 +503,26 @@ struct ItemRow: View {
         .onTapGesture { model.open(item.url) }
     }
 
+    /// The section's dot, or while it's read aloud a waveform in the section's
+    /// own colour, as wide as the dot so the text doesn't move.
+    @ViewBuilder private var bullet: some View {
+        if isBeingRead {
+            Image(systemName: "waveform")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Color(hex: colour))
+                .frame(width: 6, height: 6)
+        } else {
+            Circle()
+                .fill(Theme.dark(colour))
+                .frame(width: 6, height: 6)
+        }
+    }
+
     private var promptBlock: some View {
         let isInline = CardLayout.isInlineListPrompt(item)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Circle()
-                    .fill(Theme.dark(colour))
-                    .frame(width: 6, height: 6)
+                bullet
                     .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
                 Text(promptGistHeader)
                     .tint(Theme.muted)
@@ -657,7 +719,12 @@ struct DailyCards: View {
             }
             .frame(width: Poster.size.width, height: Poster.size.height)
             .animation(.easeOut(duration: 0.22), value: model.cardIndex)
-            KeyHint(model: model)
+            if let listening = model.listening {
+                PlayerBar(model: model, listening: listening)
+                    .frame(width: Poster.size.width)
+            } else {
+                KeyHint(model: model)
+            }
         }
     }
 }

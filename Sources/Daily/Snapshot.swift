@@ -82,53 +82,85 @@ enum Snapshot {
         }
         for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed) in all {
             let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, waitingStatus: waiting, placement: placement)
-            let size = NotchLayout.size(for: mode, model: model)
-            let menuBarHeight: CGFloat = model.geometry.notchHeight
-            let topGap: CGFloat = placement == .menuBar ? menuBarHeight + 6 : 0
-            let view = ZStack(alignment: .top) {
-                Color(hex: "#3E5F91")
-                Color(hex: "#22344F").frame(height: menuBarHeight)
-                if placement == .menuBar {
-                    HStack(spacing: 5) {
-                        Spacer()
-                        HStack(spacing: 2) {
-                            ForEach(0..<4, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: 1.1, style: .continuous)
-                                    .fill(Color.white.opacity(0.92))
-                                    .frame(width: 4, height: 4)
-                            }
-                        }
-                        if unread {
-                            Text("\(feed.latest.count)")
-                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.92))
-                        }
-                    }
-                    .padding(.trailing, 18)
-                    .frame(height: menuBarHeight)
-                }
-                NotchRootView(model: model)
-                    .padding(.top, topGap)
-                    .padding(.trailing, placement == .menuBar ? 12 : 0)
-            }
-            .frame(width: 760, height: topGap + size.height + 40)
-            .environment(\.colorScheme, .dark)
-            .environment(\.isSnapshot, true)
-            .environment(\.snapshotListEnd, listEnd)
+            guard render(name, model: model, feed: feed, unread: unread, listEnd: listEnd, to: out) else { return 1 }
+        }
 
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 2
-            renderer.isOpaque = true
-            guard let image = renderer.cgImage else {
-                print("Couldn't render \(name)")
-                return 1
-            }
-            let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-            let file = out.appendingPathComponent("\(name).png")
-            try? png?.write(to: file)
-            print(file.path)
+        // Listen: a day read aloud. The pill stays up while the notch is put away,
+        // and the player takes the key hints' place; Cards shows the story being read.
+        let briefing = Briefing(day: feed.latest)
+        let darkInk = today.firstIndex { $0.section.hasDarkInk && !$0.item.isPrompt } ?? 0
+        let noNotch = NotchGeometry(notchWidth: 0, notchHeight: 24)
+        // name, mode, view, story (nil: the opening line), paused, placement, geometry
+        let listening: [(String, NotchModel.Mode, ViewMode, Int?, Bool, Placement, NotchGeometry)] = [
+            ("6a-listen-pill", .hidden, .cards, darkInk, false, .notch, .preview),
+            ("6b-listen-pill-paused", .hidden, .cards, darkInk, true, .notch, .preview),
+            ("6c-listen-pill-no-notch", .hidden, .cards, 0, false, .notch, noNotch),
+            ("6d-listen-cards-opening", .expanded, .cards, nil, false, .notch, .preview),
+            ("6e-listen-cards-top-story", .expanded, .cards, 0, false, .notch, .preview),
+            ("6f-listen-cards-dark-ink", .expanded, .cards, darkInk, false, .notch, .preview),
+            ("6g-listen-cards-paused-last", .expanded, .cards, briefing.stories.count - 1, true, .notch, .preview),
+            ("6h-listen-list", .expanded, .list, 2, false, .notch, .preview),
+            ("6i-listen-menubar-cards", .expanded, .cards, darkInk, false, .menuBar, .preview),
+        ]
+        for (name, mode, viewMode, story, paused, placement, geometry) in listening {
+            let card = story.map { briefing.stories[$0].card } ?? 0
+            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: card, unread: false, placement: placement,
+                                           listening: Listening(briefing: briefing, story: story, isPaused: paused), geometry: geometry)
+            guard render(name, model: model, feed: feed, unread: false, listEnd: false, to: out) else { return 1 }
         }
         return 0
+    }
+
+    /// Draws the panel over a stand-in menu bar (and its icon, in Menu Bar mode) to `<name>.png`.
+    private static func render(_ name: String, model: NotchModel, feed: Feed, unread: Bool, listEnd: Bool, to out: URL) -> Bool {
+        let mode = model.mode
+        let placement = model.placement
+        let size = NotchLayout.size(for: mode, model: model)
+        let menuBarHeight: CGFloat = model.geometry.notchHeight
+        let topGap: CGFloat = placement == .menuBar ? menuBarHeight + 6 : 0
+        let view = ZStack(alignment: .top) {
+            Color(hex: "#3E5F91")
+            Color(hex: "#22344F").frame(height: menuBarHeight)
+            if placement == .menuBar {
+                HStack(spacing: 5) {
+                    Spacer()
+                    HStack(spacing: 2) {
+                        ForEach(0..<4, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 1.1, style: .continuous)
+                                .fill(Color.white.opacity(0.92))
+                                .frame(width: 4, height: 4)
+                        }
+                    }
+                    if unread {
+                        Text("\(feed.latest.count)")
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
+                }
+                .padding(.trailing, 18)
+                .frame(height: menuBarHeight)
+            }
+            NotchRootView(model: model)
+                .padding(.top, topGap)
+                .padding(.trailing, placement == .menuBar ? 12 : 0)
+        }
+        .frame(width: 760, height: topGap + size.height + 40)
+        .environment(\.colorScheme, .dark)
+        .environment(\.isSnapshot, true)
+        .environment(\.snapshotListEnd, listEnd)
+
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        renderer.isOpaque = true
+        guard let image = renderer.cgImage else {
+            print("Couldn't render \(name)")
+            return false
+        }
+        let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        let file = out.appendingPathComponent("\(name).png")
+        try? png?.write(to: file)
+        print(file.path)
+        return true
     }
 
     /// The story (or prompt) card whose "@handle · link ↗ · link ↗" row is
