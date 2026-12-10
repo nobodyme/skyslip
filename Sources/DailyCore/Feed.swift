@@ -72,6 +72,12 @@ public struct Feed: Codable, Equatable, Sendable {
         public var shades: [String]
         /// The text colour that reads on every shade.
         public var ink: String
+        /// The section's colour as a small mark, when the base shade wouldn't read as one:
+        /// Prompts' posters are a near-black teal, lost as a dot on the black panel, so the
+        /// feed names the teal itself. Feeds built before the blog had this leave it out.
+        public var accent: String?
+        /// The colour of the section's bullet in List and Peek, and of its wing on the pill.
+        public var mark: String { accent ?? shades.first ?? "#8B949E" }
         /// Dark text on a light colour (Builders' orange, Product launches' yellow).
         /// Its posters aren't darkened and its text isn't faded, as either would take
         /// dark text below 4.5:1, as on the blog.
