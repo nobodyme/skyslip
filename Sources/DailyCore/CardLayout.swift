@@ -3,7 +3,7 @@ import Foundation
 /// How a card in Cards view lays out its text, shared across the Mac app (and
 /// mirrored by the blog's `DailyDay.astro` thresholds).
 public enum CardLayout: Equatable, Sendable {
-    /// Standard story poster: balanced editorial hierarchy (1.45× title-to-gist ratio).
+    /// Standard story poster: a 21pt headline over a 16pt gist.
     case standard
     /// Slightly tighter headline for unusually long story headlines (181–300 chars).
     case compactHeadline
