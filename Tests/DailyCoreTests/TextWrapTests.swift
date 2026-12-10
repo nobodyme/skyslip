@@ -71,4 +71,14 @@ final class TextWrapTests: XCTestCase {
         XCTAssertLessThan(pretty, width)
         XCTAssertEqual(text.layout(width: pretty).lines, text.layout(width: width).lines)
     }
+
+    func testLinesShownEndsTheCutOnWords() {
+        let font = CTFontCreateWithName("Helvetica" as CFString, 15, nil)
+        let wrap = TextWrap("one\ntwo\nthree\n\nfour\nfive", font: font, code: font)
+        XCTAssertEqual(wrap.linesShown(limit: 3, width: 300), 3)
+        // The 4th line is the blank one between paragraphs: stop at "three".
+        XCTAssertEqual(wrap.linesShown(limit: 4, width: 300), 3)
+        XCTAssertEqual(wrap.linesShown(limit: 5, width: 300), 5)
+        XCTAssertEqual(wrap.linesShown(limit: 9, width: 300), 6)
+    }
 }

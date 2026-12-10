@@ -45,8 +45,6 @@ final class NotchController {
     private var mouseMoveMonitors: [Any] = []
     private var cancellables: Set<AnyCancellable> = []
     private var scrollPager = ScrollPager()
-    private enum InnerScrollState { case inactive, deciding, active, paging }
-    private var innerScrollState: InnerScrollState = .inactive
     private var shrinkTimer: Timer?
     private var rebuildTimer: Timer?
     private var debugHooks: DebugHooks?
@@ -126,7 +124,6 @@ final class NotchController {
         .dropFirst()
         .sink { [weak self] _, _ in
             self?.scrollPager.reset()
-            self?.innerScrollState = .inactive
         }
         .store(in: &cancellables)
         installLocalInputMonitor()
@@ -245,7 +242,6 @@ final class NotchController {
         rebuildTimer = nil
         if mode != .expanded {
             scrollPager.reset()
-            innerScrollState = .inactive
         }
 
         if model.placement == .menuBar {
@@ -472,7 +468,10 @@ final class NotchController {
     /// previous one back down, like a phone feed, unless the arrows are switched
     /// from the menu (`CardArrowKeys`). ←/→ move between days and T jumps back
     /// to today. These are the blog's keys.
-    /// A swipe or the scroll wheel pages the cards too, one card per swipe.
+    /// A swipe or the scroll wheel pages the cards too, one card per swipe, and
+    /// a sideways swipe changes the day, in Cards and List.
+    /// While a prompt's sheet is open, Esc closes the sheet rather than the day,
+    /// and scrolling stays in the sheet. The arrow keys still move on, closing it.
     /// Other keys do nothing, quietly: nothing in the panel takes typing, so
     /// passing them on would only make macOS beep. ⌘ shortcuts still go through.
     private func handle(_ event: NSEvent) -> NSEvent? {
@@ -488,7 +487,8 @@ final class NotchController {
             }
             switch event.keyCode {
             case 49: model.toggleListening() // Space: play/pause while reading aloud
-            case 53: model.collapse() // Esc
+            case 53: // Esc: a prompt's sheet first, then the day
+                if model.isPromptSheetOpen { model.closePromptSheet() } else { model.collapse() }
             case 123: model.showOlderDay() // ←
             case 124: model.showNewerDay() // →
             case 126: if model.viewMode == .cards { moveCard(model.cardArrowKeys.move(for: .up)) } // ↑
@@ -497,18 +497,42 @@ final class NotchController {
             }
             return nil
         }
-        guard event.type == .scrollWheel, model.viewMode == .cards else { return event }
+        guard event.type == .scrollWheel else { return event }
         let phase = Self.scrollPhase(of: event)
-        if shouldLetInnerScrollHandle(event, phase: phase) {
+        let time = ProcessInfo.processInfo.systemUptime
+        guard model.viewMode == .cards else {
+            // List scrolls itself up and down; a sideways swipe changes the day.
+            if case .day(let day) = scrollPager.handle(phase: phase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, time: time) {
+                moveDay(day)
+            }
             return event
         }
-        // Ignore predominantly horizontal deltas so sideways trackpad motion doesn't
-        // flip cards, while still letting `.began` reset the pager for the swipe.
-        let deltaY = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? 0 : event.scrollingDeltaY
-        if let move = scrollPager.handle(phase: phase, deltaY: deltaY, time: ProcessInfo.processInfo.systemUptime) {
-            moveCard(move)
+        if model.isPromptSheetOpen {
+            // The sheet keeps its scrolling to itself, like CSS
+            // `overscroll-behavior: contain`: reaching its end never pages the
+            // card away from under the reader. × or Esc closes it first.
+            scrollPager.reset()
+            return event
+        }
+        switch scrollPager.handle(phase: phase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, time: time) {
+        case .card(let move): moveCard(move)
+        case .day(let day): moveDay(day)
+        case nil: break
         }
         return nil
+    }
+
+    /// A sideways swipe is ← or →, except that it stays in the notch: past the
+    /// oldest day here it stops, where "‹" would open the blog in the browser.
+    private func moveDay(_ day: ScrollPager.DayMove) {
+        if debugHooks != nil { DebugHooks.log("swipe day \(day)") }
+        switch day {
+        case .newer:
+            model.showNewerDay()
+        case .older:
+            guard let feed = model.feed, case .day = feed.older(than: model.state.dayIndex) else { return }
+            model.showOlderDay()
+        }
     }
 
     private func moveCard(_ move: ScrollPager.Move) {
@@ -516,90 +540,6 @@ final class NotchController {
         case .next: model.nextCard()
         case .previous: model.previousCard()
         }
-    }
-
-    /// Lets a scrollable overflowing prompt box handle scroll gestures under the
-    /// pointer instead of paging to another card. A gesture that starts scrolling
-    /// the prompt keeps its momentum inside the box; once at the top or bottom edge,
-    /// the next fresh swipe chains straight to card paging.
-    private func shouldLetInnerScrollHandle(_ event: NSEvent, phase: ScrollPager.Phase) -> Bool {
-        let deltaY = Double(event.scrollingDeltaY)
-        switch phase {
-        case .wheel:
-            innerScrollState = .inactive
-            guard let sv = innerScrollView(for: event) else { return false }
-            return canInnerScroll(sv, deltaY: deltaY)
-        case .began:
-            guard let sv = innerScrollView(for: event), isOverflowing(sv) else {
-                innerScrollState = .paging
-                return false
-            }
-            if deltaY == 0 {
-                innerScrollState = .deciding
-                return true
-            }
-            if canInnerScroll(sv, deltaY: deltaY) {
-                innerScrollState = .active
-                return true
-            }
-            innerScrollState = .paging
-            return false
-        case .changed:
-            switch innerScrollState {
-            case .deciding:
-                guard deltaY != 0 else { return true }
-                if let sv = innerScrollView(for: event), canInnerScroll(sv, deltaY: deltaY) {
-                    innerScrollState = .active
-                    return true
-                }
-                innerScrollState = .paging
-                _ = scrollPager.handle(phase: .began, deltaY: 0, time: ProcessInfo.processInfo.systemUptime)
-                return false
-            case .active:
-                return true
-            case .paging, .inactive:
-                return false
-            }
-        case .ended, .momentum:
-            let keepInner = innerScrollState == .active || innerScrollState == .deciding
-            if phase == .momentum, event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
-                innerScrollState = .inactive
-            }
-            return keepInner
-        }
-    }
-
-    private func innerScrollView(for event: NSEvent) -> NSScrollView? {
-        guard let root = panel.contentView else { return nil }
-        let point = event.window === panel
-            ? event.locationInWindow
-            : panel.convertPoint(fromScreen: NSEvent.mouseLocation)
-        var view = root.hitTest(point)
-        while let current = view {
-            if let scrollView = current as? NSScrollView { return scrollView }
-            view = current.superview
-        }
-        return nil
-    }
-
-    private func isOverflowing(_ scrollView: NSScrollView) -> Bool {
-        guard let document = scrollView.documentView else { return false }
-        let visible = scrollView.contentView.documentVisibleRect
-        return document.bounds.height > visible.height + InnerScrollHandoff.edgeTolerance
-    }
-
-    private func canInnerScroll(_ scrollView: NSScrollView, deltaY: Double) -> Bool {
-        guard let document = scrollView.documentView else { return false }
-        let visible = scrollView.contentView.documentVisibleRect
-        let doc = document.bounds
-        return InnerScrollHandoff.canScroll(
-            visibleMinY: visible.minY,
-            visibleMaxY: visible.maxY,
-            documentMinY: doc.minY,
-            documentMaxY: doc.maxY,
-            isFlipped: document.isFlipped,
-            deltaY: deltaY
-        )
     }
 
     /// Where a scroll event sits in its swipe. A mouse wheel's events have no phase.

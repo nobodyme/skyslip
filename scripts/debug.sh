@@ -6,7 +6,7 @@
 #   scripts/debug.sh key:up|key:down|key:left|key:right|key:t|key:esc
 #   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 #   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (a mouse drag; negative dy is up)
-#   scripts/debug.sh swipe:up|swipe:down|swipe:flick|wheel:up|wheel:down
+#   scripts/debug.sh swipe:up|swipe:down|swipe:left|swipe:right|swipe:flick|wheel:up|wheel:down
 #   scripts/debug.sh menu|about|bug-url
 #   scripts/debug.sh listen|listen-toggle|listen-next|listen-prev|listen-stop   (Listen: read the day aloud)
 #   scripts/debug.sh feed:<path>   (show a feed file as if just fetched; inside the app's container)

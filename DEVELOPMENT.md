@@ -50,7 +50,7 @@ scripts/debug.sh key:up   # real key presses (key:down, key:left, key:right, key
 scripts/debug.sh swap-arrows   # the menu's "Natural arrow keys" toggle, which swaps what ↑ and ↓ do in Cards
 scripts/debug.sh click:215,190   # a real click, in points from the panel's top-left
 scripts/debug.sh drag:340,300,-120   # a real mouse drag on the card (negative is up)
-scripts/debug.sh swipe:up   # one hard trackpad swipe with its momentum (also swipe:down, swipe:flick, wheel:up, wheel:down)
+scripts/debug.sh swipe:up   # one hard trackpad swipe with its momentum (also swipe:down, swipe:left and swipe:right for the day, swipe:flick, wheel:up, wheel:down)
 scripts/debug.sh menu       # right-click, log and capture the menu, close it (also about, bug-url, windows, quit)
 scripts/debug.sh listen     # Listen (also listen-toggle, listen-next, listen-prev, listen-stop)
 scripts/debug.sh feed:"$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/next.json"   # show a feed file as if just fetched
