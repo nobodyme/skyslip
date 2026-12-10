@@ -30,7 +30,11 @@ final class NotchModel: ObservableObject {
 
     @Published private(set) var state: NotchState
     @Published var viewMode: ViewMode {
-        didSet { preferences.viewMode = viewMode }
+        didSet {
+            preferences.viewMode = viewMode
+            // The sheet sits over a card; List has none.
+            if viewMode != .cards { closePromptSheet() }
+        }
     }
     /// Which of ↑ and ↓ brings the next card, swapped from the right-click menu.
     @Published var cardArrowKeys: CardArrowKeys {
@@ -165,6 +169,7 @@ final class NotchModel: ObservableObject {
     var isUnread: Bool { state.isUnread }
     var day: Feed.Day? { state.day }
     var cards: [Card] { state.cards }
+    var isPromptSheetOpen: Bool { state.isPromptSheetOpen }
     var latestFetchedDay: String? { rawFeed?.latest.date }
 
     // MARK: Feed
@@ -287,6 +292,19 @@ final class NotchModel: ObservableObject {
     func showToday() {
         clearCopiedPrompt()
         state.showToday()
+    }
+
+    /// "Show full prompt": the card's whole prompt in a sheet over it.
+    func openPromptSheet() {
+        state.openPromptSheet()
+        DebugHooks.log("promptSheet open=\(state.isPromptSheetOpen) card=\(state.cardIndex)")
+    }
+
+    /// The sheet's × or Esc. Moving to another card or day closes it too (NotchState).
+    func closePromptSheet() {
+        guard state.isPromptSheetOpen else { return }
+        state.closePromptSheet()
+        DebugHooks.log("promptSheet open=false")
     }
 
     /// Copies a prompt's exact text, without the quotes drawn round it or the
@@ -468,6 +486,7 @@ final class NotchModel: ObservableObject {
         dayIndex: Int = 0,
         unread: Bool,
         copied: Bool = false,
+        promptSheetOpen: Bool = false,
         waitingStatus: WaitingStatus? = nil,
         placement: Placement = .notch,
         draggedCard: Int? = nil
@@ -478,7 +497,7 @@ final class NotchModel: ObservableObject {
         preferences.lastSeenDate = unread ? nil : feed.latest.date
         let model = NotchModel(preferences: preferences, client: nil)
         model.placement = placement
-        model.state = NotchState.preview(feed: feed, mode: mode, cardIndex: cardIndex, dayIndex: dayIndex, unread: unread)
+        model.state = NotchState.preview(feed: feed, mode: mode, cardIndex: cardIndex, dayIndex: dayIndex, unread: unread, promptSheetOpen: promptSheetOpen)
         model.viewMode = viewMode
         model.waitingStatus = waitingStatus
         if copied {

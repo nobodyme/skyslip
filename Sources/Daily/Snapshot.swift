@@ -77,11 +77,24 @@ enum Snapshot {
         let peeks = [("2b-peek-short-story", 1), ("2c-peek-long-story", 4)].map { name, gists in
             (name, withTopStoryGist(feed, repeated: gists))
         }
-        let all = shots.map { ($0, feed) } + peeks.map { name, feed in
-            ((name, NotchModel.Mode.peek, ViewMode.cards, 0, 0, true, false, false, WaitingStatus?.none, Placement.notch), feed)
+        // A prompt card at each of its sizes, and a long one cut at 7 lines,
+        // closed and with its sheet open.
+        let long = withLongPrompt(feed)
+        // name, feed, where, sheet open, a prompt just copied
+        var prompts: [(String, Feed, (day: Int, card: Int), Bool, Bool)] = []
+        if let short = prompt(in: feed, length: 1...140) { prompts.append(("3f1-cards-prompt-short", feed, short, false, false)) }
+        if let medium = prompt(in: feed, length: 141...300) { prompts.append(("3f2-cards-prompt-medium", feed, medium, false, false)) }
+        prompts.append(("3f3-cards-prompt-long", long.feed, long.at, false, false))
+        prompts.append(("3f4-cards-prompt-sheet", long.feed, long.at, true, false))
+        prompts.append(("3f5-cards-prompt-sheet-copied", long.feed, long.at, true, true))
+
+        let all = shots.map { ($0, feed, false) } + peeks.map { name, feed in
+            ((name, NotchModel.Mode.peek, ViewMode.cards, 0, 0, true, false, false, WaitingStatus?.none, Placement.notch), feed, false)
+        } + prompts.map { name, feed, at, sheet, copied in
+            ((name, NotchModel.Mode.expanded, ViewMode.cards, at.card, at.day, false, copied, false, WaitingStatus?.none, Placement.notch), feed, sheet)
         }
-        for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed) in all {
-            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, waitingStatus: waiting, placement: placement)
+        for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed, sheet) in all {
+            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement)
             let size = NotchLayout.size(for: mode, model: model)
             let menuBarHeight: CGFloat = model.geometry.notchHeight
             let topGap: CGFloat = placement == .menuBar ? menuBarHeight + 6 : 0
@@ -172,6 +185,41 @@ enum Snapshot {
             }
         }
         return (best.day, best.card)
+    }
+
+    /// The first prompt, newest day first, whose length is in `length`.
+    private static func prompt(in feed: Feed, length: ClosedRange<Int>) -> (day: Int, card: Int)? {
+        for (day, entry) in feed.days.enumerated() {
+            if let card = entry.cards.firstIndex(where: { $0.item.isPrompt && length.contains($0.item.title.count) }) {
+                return (day, card)
+            }
+        }
+        return nil
+    }
+
+    /// The newest prompt long enough to be cut at 7 lines (over 600 characters),
+    /// or failing that the longest, said over until it is.
+    private static func withLongPrompt(_ feed: Feed) -> (feed: Feed, at: (day: Int, card: Int)) {
+        if let long = prompt(in: feed, length: 601...Int.max) { return (feed, long) }
+        var best: (day: Int, card: Int, length: Int)?
+        for (day, entry) in feed.days.enumerated() {
+            for (card, item) in entry.cards.map(\.item).enumerated() where item.isPrompt && item.title.count > (best?.length ?? 0) {
+                best = (day, card, item.title.count)
+            }
+        }
+        guard let best else { return (feed, (0, 0)) }
+        var feed = feed
+        var seen = 0
+        for s in feed.days[best.day].sections.indices {
+            for i in feed.days[best.day].sections[s].items.indices {
+                if seen == best.card {
+                    let title = feed.days[best.day].sections[s].items[i].title
+                    feed.days[best.day].sections[s].items[i].title = Array(repeating: title, count: 600 / best.length + 1).joined(separator: "\n\n")
+                }
+                seen += 1
+            }
+        }
+        return (feed, (best.day, best.card))
     }
 
     /// The feed with the latest day's top story's gist cut to a third

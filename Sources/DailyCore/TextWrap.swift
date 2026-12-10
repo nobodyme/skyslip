@@ -50,6 +50,23 @@ public struct TextWrap {
         return (lines.count, tail.split(whereSeparator: \.isWhitespace).count)
     }
 
+    /// How many lines to show when the text is cut at `limit` lines at `width`:
+    /// `limit`, less any blank lines (paragraph breaks) the cut would end on, so
+    /// the fade over the last line shown falls on words. All of them if it fits.
+    public func linesShown(limit: Int, width: Double) -> Int {
+        let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: 100_000), transform: nil)
+        let frame = CTFramesetterCreateFrame(setter, CFRange(location: 0, length: 0), path, nil)
+        guard let lines = CTFrameGetLines(frame) as? [CTLine] else { return 0 }
+        var shown = min(limit, lines.count)
+        while shown > 1 {
+            let range = CTLineGetStringRange(lines[shown - 1])
+            let line = string.substring(with: NSRange(location: range.location, length: range.length))
+            guard line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { break }
+            shown -= 1
+        }
+        return shown
+    }
+
     /// `text-wrap: balance`, for headlines: the narrowest width that keeps the
     /// text on as many lines as it takes at `maxWidth`, so the lines come out
     /// close in length instead of a full line over a short one.
