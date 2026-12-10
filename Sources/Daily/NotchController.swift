@@ -47,6 +47,9 @@ final class NotchController {
     private var scrollPager = ScrollPager()
     private enum InnerScrollState { case inactive, deciding, active, paging }
     private var innerScrollState: InnerScrollState = .inactive
+    /// The long prompt the current swipe is scrolling.
+    private weak var scrollingPrompt: NSScrollView?
+    private var promptEdge = PromptEdgeGuard()
     private var shrinkTimer: Timer?
     private var rebuildTimer: Timer?
     private var debugHooks: DebugHooks?
@@ -117,8 +120,13 @@ final class NotchController {
         .sink { [weak self] _, _ in
             self?.scrollPager.reset()
             self?.innerScrollState = .inactive
+            self?.promptEdge.reset()
         }
         .store(in: &cancellables)
+        // A new card is a new prompt: its end hasn't been reached yet.
+        model.$state.map(\.cardIndex).removeDuplicates().dropFirst()
+            .sink { [weak self] _ in self?.promptEdge.reset() }
+            .store(in: &cancellables)
         installLocalInputMonitor()
         debugHooks = DebugHooks.installIfEnabled(model: model, panel: panel)
 
@@ -236,6 +244,7 @@ final class NotchController {
         if mode != .expanded {
             scrollPager.reset()
             innerScrollState = .inactive
+            promptEdge.reset()
         }
 
         if model.placement == .menuBar {
@@ -480,8 +489,10 @@ final class NotchController {
         }
         guard event.type == .scrollWheel, model.viewMode == .cards else { return event }
         let phase = Self.scrollPhase(of: event)
-        if shouldLetInnerScrollHandle(event, phase: phase) {
-            return event
+        if let prompt = promptToScroll(event, phase: phase) {
+            // Straight to the prompt, so it scrolls wherever the pointer is on the card.
+            prompt.scrollWheel(with: event)
+            return nil
         }
         // Ignore predominantly horizontal deltas so sideways trackpad motion doesn't
         // flip cards, while still letting `.began` reset the pager for the swipe.
@@ -494,68 +505,93 @@ final class NotchController {
         return nil
     }
 
-    /// Lets a scrollable overflowing prompt box handle scroll gestures under the
-    /// pointer instead of paging to another card. A gesture that starts scrolling
-    /// the prompt keeps its momentum inside the box; once at the top or bottom edge,
-    /// the next fresh swipe chains straight to card paging.
-    private func shouldLetInnerScrollHandle(_ event: NSEvent, phase: ScrollPager.Phase) -> Bool {
+    /// The card's long prompt, when it should take this scroll event instead of
+    /// it paging to another card. On a card whose prompt overflows its box, the
+    /// prompt scrolls first, wherever the pointer is on the card. A swipe that
+    /// starts scrolling it keeps its momentum inside the box. Once the prompt is
+    /// at its top or bottom, `promptEdge` decides whether the next swipe that
+    /// way moves the card or bounces off the end.
+    private func promptToScroll(_ event: NSEvent, phase: ScrollPager.Phase) -> NSScrollView? {
         let deltaY = Double(event.scrollingDeltaY)
+        let now = ProcessInfo.processInfo.systemUptime
         switch phase {
         case .wheel:
             innerScrollState = .inactive
-            guard let sv = innerScrollView(for: event) else { return false }
-            return canInnerScroll(sv, deltaY: deltaY)
-        case .began:
-            guard let sv = innerScrollView(for: event), isOverflowing(sv) else {
-                innerScrollState = .paging
-                return false
+            guard let prompt = overflowingPrompt(), deltaY != 0 else { return nil }
+            if canInnerScroll(prompt, deltaY: deltaY) {
+                promptEdge.scrolled(at: now)
+                return prompt
             }
+            return promptEdge.mayLeave(at: now, isWheel: true) ? nil : prompt
+        case .began:
+            guard let prompt = overflowingPrompt() else {
+                innerScrollState = .paging
+                return nil
+            }
+            scrollingPrompt = prompt
             if deltaY == 0 {
                 innerScrollState = .deciding
-                return true
+                return prompt
             }
-            if canInnerScroll(sv, deltaY: deltaY) {
-                innerScrollState = .active
-                return true
-            }
-            innerScrollState = .paging
-            return false
+            return decide(prompt, deltaY: deltaY, at: now)
         case .changed:
             switch innerScrollState {
             case .deciding:
-                guard deltaY != 0 else { return true }
-                if let sv = innerScrollView(for: event), canInnerScroll(sv, deltaY: deltaY) {
-                    innerScrollState = .active
-                    return true
-                }
-                innerScrollState = .paging
-                _ = scrollPager.handle(phase: .began, deltaY: 0, time: ProcessInfo.processInfo.systemUptime)
-                return false
+                guard let prompt = scrollingPrompt else { innerScrollState = .paging; return nil }
+                guard deltaY != 0 else { return prompt }
+                return decide(prompt, deltaY: deltaY, at: now)
             case .active:
-                return true
+                promptEdge.continued(at: now)
+                return scrollingPrompt
             case .paging, .inactive:
-                return false
+                return nil
             }
         case .ended, .momentum:
-            let keepInner = innerScrollState == .active || innerScrollState == .deciding
+            let prompt = innerScrollState == .active || innerScrollState == .deciding ? scrollingPrompt : nil
+            if prompt != nil { promptEdge.continued(at: now) }
             if phase == .momentum, event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
                 innerScrollState = .inactive
+                scrollingPrompt = nil
             }
-            return keepInner
+            return prompt
         }
     }
 
-    private func innerScrollView(for event: NSEvent) -> NSScrollView? {
-        guard let root = panel.contentView else { return nil }
-        let point = event.window === panel
-            ? event.locationInWindow
-            : panel.convertPoint(fromScreen: NSEvent.mouseLocation)
-        var view = root.hitTest(point)
-        while let current = view {
-            if let scrollView = current as? NSScrollView { return scrollView }
-            view = current.superview
+    /// The first movement of a swipe over a long prompt: scroll it, bounce off
+    /// its end, or (from the start of a new swipe) page to the next card.
+    private func decide(_ prompt: NSScrollView, deltaY: Double, at now: TimeInterval) -> NSScrollView? {
+        if canInnerScroll(prompt, deltaY: deltaY) {
+            promptEdge.scrolled(at: now)
+        } else if promptEdge.mayLeave(at: now, isWheel: false) {
+            innerScrollState = .paging
+            scrollingPrompt = nil
+            _ = scrollPager.handle(phase: .began, deltaY: 0, time: now)
+            return nil
         }
-        return nil
+        innerScrollState = .active
+        return prompt
+    }
+
+    /// The scroll view of the card's prompt, when it's too long for its box.
+    /// Searched for rather than hit-tested, so it scrolls wherever the pointer
+    /// is on the card; while cards change, the one nearest the middle wins.
+    private func overflowingPrompt() -> NSScrollView? {
+        guard let root = panel.contentView else { return nil }
+        let middle = CGPoint(x: root.bounds.midX, y: root.bounds.midY)
+        var best: (view: NSScrollView, distance: CGFloat)?
+        func visit(_ view: NSView) {
+            if let scrollView = view as? NSScrollView {
+                let frame = scrollView.convert(scrollView.bounds, to: root)
+                if !scrollView.isHiddenOrHasHiddenAncestor, frame.intersects(root.bounds), isOverflowing(scrollView) {
+                    let distance = hypot(frame.midX - middle.x, frame.midY - middle.y)
+                    if distance < best?.distance ?? .infinity { best = (scrollView, distance) }
+                }
+                return
+            }
+            view.subviews.forEach(visit)
+        }
+        visit(root)
+        return best?.view
     }
 
     private func isOverflowing(_ scrollView: NSScrollView) -> Bool {

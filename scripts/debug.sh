@@ -5,7 +5,10 @@
 #   scripts/debug.sh key:up|key:down|key:left|key:right|key:t|key:esc
 #   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 #   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (a mouse drag; negative dy is up)
-#   scripts/debug.sh swipe:up|swipe:down|swipe:flick|wheel:up|wheel:down
+#   scripts/debug.sh swipe:up|swipe:down|swipe:flick|swipe:read-up|swipe:read-down|wheel:up|wheel:down
+#     (add @x,y to aim at a point on the panel, and *n to a wheel for n turns)
+#   scripts/debug.sh rec:<seconds>   (save the panel's frames to rec-<n>/ for a video)
+#   scripts/debug.sh "seq:<command>;wait:<seconds>;<command>"
 #   scripts/debug.sh menu|about|bug-url
 #   scripts/debug.sh check-updates|windows|quit
 set -eu

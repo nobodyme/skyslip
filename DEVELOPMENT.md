@@ -49,6 +49,9 @@ scripts/debug.sh key:up   # real key presses (key:down, key:left, key:right, key
 scripts/debug.sh click:215,190   # a real click, in points from the panel's top-left
 scripts/debug.sh drag:340,300,-120   # a real mouse drag on the card (negative is up)
 scripts/debug.sh swipe:up   # one hard trackpad swipe with its momentum (also swipe:down, swipe:flick, wheel:up, wheel:down)
+scripts/debug.sh swipe:read-up@230,330   # a reading-sized swipe aimed at a point on the panel (wheel:up*30@x,y for 30 wheel turns)
+scripts/debug.sh "seq:next;wait:1.2;rec:6;swipe:read-up@230,330"   # commands in order; rec:<s> saves frames to rec-<n>/
+ffmpeg -framerate 20 -i "$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/live/rec-03/%05d.png" -vf scale=468:-2 -pix_fmt yuv420p rec.mp4   # frames to a video
 scripts/debug.sh menu       # right-click, log and capture the menu, close it (also about, bug-url, windows, quit)
 
 # Try updates from build/: DAILY_UPDATES=1 turns them on outside Applications,
