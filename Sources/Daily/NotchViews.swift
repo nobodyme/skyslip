@@ -574,16 +574,51 @@ struct ItemRow: View {
 /// Text with `backticks` shown as code, the one formatting Daily allows.
 /// An unmatched trailing backtick is kept literally in the base font.
 func styled(_ text: String, font: Font, code: Font) -> AttributedString {
-    let parts = text.split(separator: "`", omittingEmptySubsequences: false)
-    let hasUnmatched = parts.count.isMultiple(of: 2)
     var out = AttributedString()
-    for (index, part) in parts.enumerated() {
-        let isTrailingUnmatched = hasUnmatched && index == parts.count - 1
-        var run = AttributedString(isTrailingUnmatched ? "`" + part : String(part))
-        run.font = (!isTrailingUnmatched && index % 2 == 1) ? code : font
+    for span in CodeSpans.split(text) {
+        var run = AttributedString(span.text)
+        run.font = span.isCode ? code : font
         out += run
     }
     return out
+}
+
+/// The widths a poster sets its headline and gist at, worked out once per text
+/// and size: a poster's body runs on every frame of a drag.
+@MainActor
+enum WrapWidths {
+    private static var cache: [String: CGFloat] = [:]
+
+    /// A headline in the system font at `size` and `weight`, balanced.
+    static func headline(_ text: String, size: CGFloat, codeSize: CGFloat, weight: Font.Weight, kerning: CGFloat, maxWidth: CGFloat) -> CGFloat {
+        let nsWeight: NSFont.Weight = weight == .semibold ? .semibold : .bold
+        return cached("h|\(size)|\(codeSize)|\(nsWeight.rawValue)|\(kerning)|\(maxWidth)|\(text)") {
+            TextWrap(text,
+                     font: NSFont.systemFont(ofSize: size, weight: nsWeight),
+                     code: NSFont.monospacedSystemFont(ofSize: codeSize, weight: nsWeight),
+                     kerning: kerning)
+                .balancedWidth(maxWidth: maxWidth)
+        }
+    }
+
+    /// A gist in the regular system font at `size`, kept from ending on one word.
+    static func gist(_ text: String, size: CGFloat, maxWidth: CGFloat) -> CGFloat {
+        cached("g|\(size)|\(maxWidth)|\(text)") {
+            TextWrap(text,
+                     font: NSFont.systemFont(ofSize: size),
+                     code: NSFont.monospacedSystemFont(ofSize: size - 1, weight: .regular))
+                .prettyWidth(maxWidth: maxWidth)
+        }
+    }
+
+    private static func cached(_ key: String, _ width: () -> Double) -> CGFloat {
+        if let hit = cache[key] { return hit }
+        // A few days of cards at most; start over rather than grow.
+        if cache.count > 200 { cache.removeAll() }
+        let value = CGFloat(width())
+        cache[key] = value
+        return value
+    }
 }
 
 /// Cards: one poster at a time in its section's colour.
@@ -669,6 +704,8 @@ struct KeyHint: View {
 
 struct Poster: View {
     static let size = CGSize(width: 420, height: 490)
+    /// The poster's text inset, left and right.
+    static let padding: CGFloat = 20
 
     @ObservedObject var model: NotchModel
     let card: Card
@@ -715,7 +752,7 @@ struct Poster: View {
                     standardBody(ink: ink, layout: layout)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, Self.padding)
             .padding(.vertical, 18)
             .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
         }
@@ -759,19 +796,21 @@ struct Poster: View {
         .kerning(0.8)
     }
 
-    /// Story card: balanced 1.45× editorial hierarchy
-    /// (21pt Bold title / 14.5pt Regular gist in system sans), with compact and dense
-    /// step-downs if a story headline is unusually long.
+    /// Story card: a 21pt Bold headline over a 16pt Regular gist in system sans,
+    /// with compact and dense step-downs if a story headline is unusually long.
+    /// As on the blog's Cards, the headline's lines are balanced and the gist
+    /// never ends on a word of its own.
     private func standardBody(ink: Color, layout: CardLayout) -> some View {
         let (titleSize, codeSize, titleWeight, tracking, titleLeading, gistSize, spacing):
             (CGFloat, CGFloat, Font.Weight, CGFloat, CGFloat, CGFloat, CGFloat) = switch layout {
             case .compactHeadline:
-                (18, 16.5, .bold, -0.3, 2.5, 14, 11)
+                (18, 16.5, .bold, -0.3, 2.5, 15.5, 11)
             case .denseHeadline:
-                (15, 14, .semibold, -0.15, 3, 13, 10)
+                (15, 14, .semibold, -0.15, 3, 14.5, 10)
             case .standard, .prompt:
-                (21, 19, .bold, -0.4, 2.5, 14.5, 12)
+                (21, 19, .bold, -0.4, 2.5, 16, 12)
             }
+        let textWidth = Self.size.width - 2 * Self.padding
 
         return VStack(alignment: .leading, spacing: 0) {
             headerRow
@@ -784,11 +823,15 @@ struct Poster: View {
                     .kerning(tracking)
                     .lineSpacing(titleLeading)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: WrapWidths.headline(card.item.title, size: titleSize, codeSize: codeSize, weight: titleWeight,
+                                                      kerning: tracking, maxWidth: textWidth),
+                           alignment: .leading)
                 if let gist = card.item.gist {
                     Text(styled(gist, font: Theme.body(gistSize, .regular), code: .system(size: gistSize - 1, design: .monospaced)))
                         .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.88))
-                        .lineSpacing(4)
+                        .lineSpacing(5)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: WrapWidths.gist(gist, size: gistSize, maxWidth: textWidth), alignment: .leading)
                 }
                 sourceRow(ink: ink)
             }
