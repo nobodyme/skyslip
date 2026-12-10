@@ -201,7 +201,7 @@ public struct NotchState: Equatable, Sendable {
 
     // MARK: Navigation
 
-    /// Whether ↑ (1) or ↓ (-1) has a card to move to, for dimming the key hint.
+    /// Whether there's a next (1) or previous (-1) card to move to, for dimming the key hint.
     public func canMoveCard(by step: Int) -> Bool {
         cards.indices.contains(cardIndex + step)
     }

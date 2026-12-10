@@ -90,6 +90,7 @@ struct NotchMenu: View {
         Button(model.movePlacementTitle) {
             model.setPlacement(model.placement == .menuBar ? .notch : .menuBar)
         }
+        NaturalArrowKeysToggle(model: model)
         Divider()
         Button("About \(Product.name)") { model.showAbout() }
         if let updates = model.updates, updates.isRunning {
@@ -100,6 +101,28 @@ struct NotchMenu: View {
         }
         Divider()
         Button("Quit \(Product.name)") { NSApp.terminate(nil) }
+    }
+}
+
+/// "Natural arrow keys", ticked by default: ↑ brings the next card, as a finger
+/// pushes a feed up. Unticked, ↓ does. Worded like the Mac's "Natural scrolling",
+/// with a line under it saying what it means where menus can show one.
+struct NaturalArrowKeysToggle: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        let natural = Binding(
+            get: { model.cardArrowKeys == .upForNext },
+            set: { model.cardArrowKeys = $0 ? .upForNext : .downForNext }
+        )
+        if #available(macOS 14.4, *) {
+            Toggle(isOn: natural) {
+                Text(CardArrowKeys.menuTitle)
+                Text(CardArrowKeys.menuSubtitle)
+            }
+        } else {
+            Toggle(CardArrowKeys.menuTitle, isOn: natural)
+        }
     }
 }
 
@@ -606,7 +629,8 @@ struct DailyCards: View {
 
 /// What the arrow keys do, under the poster, as on the blog: "↑ ↓ cards  ← → days".
 /// A key with nowhere to go (↓ on the first card, → on the newest day) is dimmed,
-/// as macOS dims a menu item it can't use, so the row never moves.
+/// as macOS dims a menu item it can't use, so the row never moves. Which of ↑ and ↓
+/// is the next card follows `CardArrowKeys`, so the dimming swaps with the keys.
 struct KeyHint: View {
     @ObservedObject var model: NotchModel
 
@@ -614,7 +638,9 @@ struct KeyHint: View {
 
     var body: some View {
         let state = model.state
-        let up = state.canMoveCard(by: 1), down = state.canMoveCard(by: -1)
+        let keys = model.cardArrowKeys
+        let up = state.canMoveCard(by: keys.move(for: .up) == .next ? 1 : -1)
+        let down = state.canMoveCard(by: keys.move(for: .down) == .next ? 1 : -1)
         let older = state.hasOlderDay, newer = state.hasNewerDay
         HStack(spacing: 6) {
             key("↑", up)

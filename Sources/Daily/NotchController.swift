@@ -452,8 +452,9 @@ final class NotchController {
     }
 
     /// Esc closes. In Cards, ↑ brings the next card up from below and ↓ the
-    /// previous one back down, like a phone feed. ←/→ move between days and T
-    /// jumps back to today. These are the blog's keys.
+    /// previous one back down, like a phone feed, unless the arrows are switched
+    /// from the menu (`CardArrowKeys`). ←/→ move between days and T jumps back
+    /// to today. These are the blog's keys.
     /// A swipe or the scroll wheel pages the cards too, one card per swipe.
     /// Other keys do nothing, quietly: nothing in the panel takes typing, so
     /// passing them on would only make macOS beep. ⌘ shortcuts still go through.
@@ -472,8 +473,8 @@ final class NotchController {
             case 53: model.collapse() // Esc
             case 123: model.showOlderDay() // ←
             case 124: model.showNewerDay() // →
-            case 126: if model.viewMode == .cards { model.nextCard() } // ↑
-            case 125: if model.viewMode == .cards { model.previousCard() } // ↓
+            case 126: if model.viewMode == .cards { moveCard(model.cardArrowKeys.move(for: .up)) } // ↑
+            case 125: if model.viewMode == .cards { moveCard(model.cardArrowKeys.move(for: .down)) } // ↓
             default: break
             }
             return nil
@@ -486,12 +487,17 @@ final class NotchController {
         // Ignore predominantly horizontal deltas so sideways trackpad motion doesn't
         // flip cards, while still letting `.began` reset the pager for the swipe.
         let deltaY = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? 0 : event.scrollingDeltaY
-        switch scrollPager.handle(phase: phase, deltaY: deltaY, time: ProcessInfo.processInfo.systemUptime) {
-        case .next: model.nextCard()
-        case .previous: model.previousCard()
-        case nil: break
+        if let move = scrollPager.handle(phase: phase, deltaY: deltaY, time: ProcessInfo.processInfo.systemUptime) {
+            moveCard(move)
         }
         return nil
+    }
+
+    private func moveCard(_ move: ScrollPager.Move) {
+        switch move {
+        case .next: model.nextCard()
+        case .previous: model.previousCard()
+        }
     }
 
     /// Lets a scrollable overflowing prompt box handle scroll gestures under the

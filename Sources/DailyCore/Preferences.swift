@@ -24,6 +24,7 @@ public final class Preferences: @unchecked Sendable {
     private enum Key {
         static let viewMode = "viewMode"
         static let placement = "placement"
+        static let cardArrowKeys = "cardArrowKeys"
         static let lastSeenDate = "lastSeenDate"
         static let lastPeekedDate = "lastPeekedDate"
         static let etag = "feedETag"
@@ -38,6 +39,13 @@ public final class Preferences: @unchecked Sendable {
     public var viewMode: ViewMode {
         get { defaults.string(forKey: Key.viewMode).flatMap(ViewMode.init(rawValue:)) ?? .cards }
         set { defaults.set(newValue.rawValue, forKey: Key.viewMode) }
+    }
+
+    /// ↑ for the next card, as on the blog, until someone switches the arrows
+    /// from the right-click menu.
+    public var cardArrowKeys: CardArrowKeys {
+        get { defaults.string(forKey: Key.cardArrowKeys).flatMap(CardArrowKeys.init(rawValue:)) ?? .upForNext }
+        set { defaults.set(newValue.rawValue, forKey: Key.cardArrowKeys) }
     }
 
     /// Explicit placement chosen from the right-click menu. `nil` means automatic:
