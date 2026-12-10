@@ -694,6 +694,22 @@ enum WrapWidths {
 
     private static var naturalLineHeights: [CGFloat: CGFloat] = [:]
 
+    /// How far below the top of system text at `size` its capitals start:
+    /// SwiftUI's first baseline less the font's cap height. Bigger text starts
+    /// lower in its box, but not in proportion (SwiftUI rounds the baseline to
+    /// whole points), so it's measured once per size, like the line height.
+    static func capTop(size: CGFloat) -> CGFloat {
+        if let hit = capTops[size] { return hit }
+        let view = NSHostingView(rootView: Text("H").font(Theme.body(size)).fixedSize())
+        view.frame.size = view.fittingSize
+        view.layoutSubtreeIfNeeded()
+        let value = view.firstBaselineOffsetFromTop - NSFont.systemFont(ofSize: size).capHeight
+        capTops[size] = value
+        return value
+    }
+
+    private static var capTops: [CGFloat: CGFloat] = [:]
+
     private static func cached(_ key: String, _ width: () -> Double) -> CGFloat {
         if let hit = cache[key] { return hit }
         // A few days of cards at most; start over rather than grow.
@@ -951,6 +967,11 @@ struct Poster: View {
     /// never scrolls, so a swipe anywhere on it pages to the next card.
     private func promptBody(ink: Color) -> some View {
         let textWidth = Self.size.width - 2 * Self.padding
+        // The headline's last line to the prompt's first capitals is the same
+        // whatever the prompt's size: 12pt to a 15pt prompt's box, less for
+        // bigger type, which starts lower in its box.
+        let promptSize = CGFloat(PromptType.of(card.item.title).size)
+        let headlineGap = 12 + WrapWidths.capTop(size: 15) - WrapWidths.capTop(size: promptSize)
         return VStack(alignment: .leading, spacing: 0) {
             headerRow
                 .layoutPriority(2)
@@ -965,7 +986,7 @@ struct Poster: View {
                     .frame(width: WrapWidths.headline(gist, size: size, codeSize: size - 1, weight: .semibold,
                                                       kerning: kerning, maxWidth: textWidth),
                            alignment: .leading)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, headlineGap)
             }
 
             promptText(ink: ink, width: textWidth)
