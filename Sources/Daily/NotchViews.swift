@@ -204,7 +204,8 @@ struct PillView: View {
 
 // MARK: - Peek
 
-/// Once a day: the top story only, the same way List shows an item. The panel
+/// Once a day: the top story only, the way List shows an item but a step smaller
+/// (`ItemSizes.peek`), so the 4 lines reach the source. The panel
 /// is as tall as this view's content, so a shorter story gives a shorter peek
 /// with the buttons the same distance below it.
 struct PeekView: View {
@@ -232,7 +233,7 @@ struct PeekView: View {
 
             if let top = day.topStory ?? day.cards.first {
                 // At most 4 lines, then "…". The same room above the buttons at any length.
-                ItemRow(model: model, item: top.item, colour: top.section.mark)
+                ItemRow(model: model, item: top.item, colour: top.section.mark, sizes: .peek)
                     .lineLimit(4)
                     .padding(.bottom, 12)
             }
@@ -413,9 +414,9 @@ struct DailyList: View {
     private var content: some View {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 // The blog's 14.5px from the label's baseline to the top of the day's
-                // capitals, scaled to the app's 14pt text (14/16): about 13pt, which
-                // is 10pt of spacing plus the fonts' own 3pt.
-                VStack(alignment: .leading, spacing: 10) {
+                // capitals: 4pt of spacing plus the fonts' own 10pt (the label's
+                // descent and the room above the day's capitals).
+                VStack(alignment: .leading, spacing: 4) {
                     if model.dayIndex == 0, let waiting = model.waitingStatus {
                         HStack {
                             Text("Showing")
@@ -435,13 +436,14 @@ struct DailyList: View {
                             .foregroundStyle(Theme.muted)
                     }
                     Button { model.open(day.url) } label: {
-                        Text(DayFormat.weekday(day.date)).font(Theme.heading(24, .heavy)).foregroundColor(Theme.headline)
-                            + Text("  \(DayFormat.dayMonth(day.date))").font(Theme.body(15)).foregroundColor(Theme.muted)
+                        // The blog's 30px semibold, tracked -0.03em, and its 18px date
+                        Text(DayFormat.weekday(day.date)).font(Theme.body(30, .semibold)).kerning(-0.9).foregroundColor(Theme.headline)
+                            + Text("  \(DayFormat.dayMonth(day.date))").font(Theme.body(18)).foregroundColor(Theme.muted)
                     }
                     .buttonStyle(.plain)
                     .help("Open on the blog")
                 }
-                .padding(.bottom, 14)
+                .padding(.bottom, 16)
 
                 let starts = sectionStarts
                 let reading = model.listening?.current?.card
@@ -451,8 +453,10 @@ struct DailyList: View {
                         // or the lazy stack draws only one of two rows that share one:
                         // the card's number in the day.
                         ForEach(section.items.indices.map { ((starts[section.heading] ?? 0) + $0, section.items[$0]) }, id: \.0) { card, item in
+                            // 32pt between posts, and 45pt from a post to the
+                            // next section's label, as on the blog
                             ItemRow(model: model, item: item, colour: section.mark, isBeingRead: card == reading)
-                                .padding(.bottom, 28)
+                                .padding(.bottom, 32)
                                 .id(card)
                         }
                     } header: {
@@ -460,8 +464,8 @@ struct DailyList: View {
                             .font(Theme.body(12, .semibold))
                             .foregroundStyle(Theme.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 6)
-                            .padding(.bottom, 12)
+                            .padding(.top, 13)
+                            .padding(.bottom, 14)
                             .background(Color.black)
                     }
                 }
@@ -479,6 +483,7 @@ struct ItemRow: View {
     @ObservedObject var model: NotchModel
     let item: Feed.Item
     let colour: String
+    var sizes: ItemSizes = .list
     /// Being read aloud: its bullet is a waveform in the section's colour.
     var isBeingRead = false
 
@@ -493,10 +498,10 @@ struct ItemRow: View {
     private var storyRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             bullet
-                .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
+                .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + sizes.bulletLift }
             Text(paragraph)
                 .tint(Theme.muted)
-                .lineSpacing(5)
+                .lineSpacing(sizes.lineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .contentShape(Rectangle())
@@ -523,10 +528,10 @@ struct ItemRow: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 bullet
-                    .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + 3 }
+                    .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + sizes.bulletLift }
                 Text(promptGistHeader)
                     .tint(Theme.muted)
-                    .lineSpacing(5)
+                    .lineSpacing(sizes.promptLineSpacing)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .contentShape(Rectangle())
@@ -561,10 +566,10 @@ struct ItemRow: View {
     }
 
     private var promptGistHeader: AttributedString {
-        var text = styled(item.gist ?? "", font: Theme.body(13.5, .medium), code: .system(size: 12.5, design: .monospaced))
+        var text = styled(item.gist ?? "", font: Theme.body(sizes.promptGist, .medium), code: .system(size: sizes.promptCode, design: .monospaced))
         text.foregroundColor = Theme.headline
         var source = AttributedString(text.characters.isEmpty ? "@\(item.handle)\u{00A0}↗" : "  @\(item.handle)\u{00A0}↗")
-        source.font = Theme.body(12)
+        source.font = Theme.body(sizes.source)
         source.foregroundColor = Theme.muted
         text += source
         text += links
@@ -573,10 +578,10 @@ struct ItemRow: View {
 
     private var promptCopyText: some View {
         Text(styled("“\(item.title)”",
-                    font: Theme.body(13.5, .regular),
-                    code: .system(size: 12.5, design: .monospaced)))
+                    font: Theme.body(sizes.prompt, .regular),
+                    code: .system(size: sizes.promptCode, design: .monospaced)))
             .foregroundStyle(Theme.gist)
-            .lineSpacing(4)
+            .lineSpacing(sizes.promptLineSpacing)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -585,13 +590,13 @@ struct ItemRow: View {
         return Button { model.copyPrompt(item.title) } label: {
             HStack(spacing: 5) {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: sizes.pillIcon, weight: .semibold))
                 Text(copied ? "Copied" : "Copy prompt")
-                    .font(Theme.body(11.5, .semibold))
+                    .font(Theme.body(sizes.pillText, .semibold))
             }
             .foregroundStyle(copied ? Theme.copiedGreen : Theme.headline)
             .padding(.horizontal, 10)
-            .frame(height: 26)
+            .frame(height: sizes.pillHeight)
             .background(Capsule().fill(copied ? Theme.copiedGreen.opacity(0.14) : Theme.segmentOn))
             .overlay(Capsule().stroke(copied ? Theme.copiedGreen.opacity(0.45) : Theme.border, lineWidth: 1))
             .contentShape(Capsule())
@@ -607,9 +612,9 @@ struct ItemRow: View {
         var text = AttributedString()
         for extra in item.extras {
             var gap = AttributedString("\u{2003}")
-            gap.font = Theme.body(12)
+            gap.font = Theme.body(sizes.source)
             var link = AttributedString("\(extra.label) ↗".replacingOccurrences(of: " ", with: "\u{00A0}"))
-            link.font = Theme.body(12)
+            link.font = Theme.body(sizes.source)
             link.link = extra.url
             text += gap + link
         }
@@ -617,20 +622,58 @@ struct ItemRow: View {
     }
 
     private var paragraph: AttributedString {
-        var text = styled(item.title, font: Theme.heading(14, .semibold), code: .system(size: 13, weight: .bold, design: .monospaced))
+        // The headline is the gist's own font at semibold, tracked -0.008em as on
+        // the blog. (It was Helvetica Bold beside a system-font gist.)
+        var text = styled(item.title, font: Theme.body(sizes.text, .semibold), code: .system(size: sizes.code, weight: .bold, design: .monospaced))
+        text.kern = -0.008 * sizes.text
         text.foregroundColor = Theme.headline
         if let gist = item.gist {
-            var run = styled(" " + gist, font: Theme.body(14), code: .system(size: 13, design: .monospaced))
+            var run = styled(" " + gist, font: Theme.body(sizes.text), code: .system(size: sizes.code, design: .monospaced))
             run.foregroundColor = Theme.gist
             text += run
         }
         var source = AttributedString("  @\(item.handle)")
-        source.font = Theme.body(12)
+        source.font = Theme.body(sizes.source)
         source.foregroundColor = Theme.muted
         text += source
         text += links
         return text
     }
+}
+
+/// The sizes an item is set at.
+struct ItemSizes {
+    /// Headline and gist, and the extra space between their lines
+    let text: CGFloat
+    let lineSpacing: CGFloat
+    /// The @handle and links
+    let source: CGFloat
+    /// `code` in a headline or gist
+    let code: CGFloat
+    /// How far the bullet's bottom edge sits above the first line's baseline
+    let bulletLift: CGFloat
+    /// A prompt's lead-in line, the prompt in its box, and `code` in either
+    let promptGist: CGFloat
+    let prompt: CGFloat
+    let promptCode: CGFloat
+    let promptLineSpacing: CGFloat
+    /// The Copy prompt pill
+    let pillHeight: CGFloat
+    let pillText: CGFloat
+    let pillIcon: CGFloat
+
+    /// List: the blog's List, point for pixel. 16px text on 25.6px lines in the
+    /// same 616-wide column, so a line holds about 75 characters as it does there;
+    /// 14px sources; prompts at 16 and 15px with a 30px Copy pill.
+    static let list = ItemSizes(text: 16, lineSpacing: 6.5, source: 14, code: 14.5, bulletLift: 4,
+                                promptGist: 16, prompt: 15, promptCode: 14, promptLineSpacing: 5.5,
+                                pillHeight: 30, pillText: 13, pillIcon: 12)
+
+    /// The peek: a glance of at most 4 lines in a narrower panel, so it stays a
+    /// step smaller.
+    static let peek = ItemSizes(text: 14, lineSpacing: 5, source: 12, code: 13, bulletLift: 3,
+                                promptGist: 13.5, prompt: 13.5, promptCode: 12.5, promptLineSpacing: 4.5,
+                                pillHeight: 26, pillText: 11.5, pillIcon: 10.5)
 }
 
 /// Text with `backticks` shown as code, the one formatting Daily allows.

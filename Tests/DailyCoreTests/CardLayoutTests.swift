@@ -24,8 +24,8 @@ final class CardLayoutTests: XCTestCase {
 
     func testInlineListPromptThreshold() throws {
         XCTAssertTrue(CardLayout.isInlineListPrompt(try item(kind: "prompt", title: "be empirical")))
-        XCTAssertTrue(CardLayout.isInlineListPrompt(try item(kind: "prompt", title: String(repeating: "a", count: 90))))
-        XCTAssertFalse(CardLayout.isInlineListPrompt(try item(kind: "prompt", title: String(repeating: "a", count: 91))))
+        XCTAssertTrue(CardLayout.isInlineListPrompt(try item(kind: "prompt", title: String(repeating: "a", count: 80))))
+        XCTAssertFalse(CardLayout.isInlineListPrompt(try item(kind: "prompt", title: String(repeating: "a", count: 81))))
         XCTAssertFalse(CardLayout.isInlineListPrompt(try item(kind: "story", title: "short story")))
     }
 
