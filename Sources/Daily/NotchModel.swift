@@ -32,6 +32,13 @@ final class NotchModel: ObservableObject {
     @Published var viewMode: ViewMode {
         didSet { preferences.viewMode = viewMode }
     }
+    /// Which of ↑ and ↓ brings the next card, swapped from the right-click menu.
+    @Published var cardArrowKeys: CardArrowKeys {
+        didSet {
+            preferences.cardArrowKeys = cardArrowKeys
+            DebugHooks.log("cardArrowKeys \(cardArrowKeys.rawValue)")
+        }
+    }
     /// Where the app currently lives: in the notch (or top-centre without one),
     /// or as a menu bar icon (auto-selected when another app occupies the notch,
     /// or toggled from the right-click menu).
@@ -83,6 +90,7 @@ final class NotchModel: ObservableObject {
         self.preferences = preferences
         self.client = client
         self.viewMode = preferences.viewMode
+        self.cardArrowKeys = preferences.cardArrowKeys
         self.state = NotchState(lastSeenDate: preferences.lastSeenDate, lastPeekedDate: preferences.lastPeekedDate)
     }
 
