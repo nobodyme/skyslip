@@ -634,7 +634,11 @@ enum WrapWidths {
 
     /// A headline in the system font at `size` and `weight`, balanced.
     static func headline(_ text: String, size: CGFloat, codeSize: CGFloat, weight: Font.Weight, kerning: CGFloat, maxWidth: CGFloat) -> CGFloat {
-        let nsWeight: NSFont.Weight = weight == .semibold ? .semibold : .bold
+        let nsWeight: NSFont.Weight = switch weight {
+            case .medium: .medium
+            case .semibold: .semibold
+            default: .bold
+        }
         return cached("h|\(size)|\(codeSize)|\(nsWeight.rawValue)|\(kerning)|\(maxWidth)|\(text)") {
             TextWrap(text,
                      font: NSFont.systemFont(ofSize: size, weight: nsWeight),
@@ -839,19 +843,21 @@ struct Poster: View {
         .kerning(0.8)
     }
 
-    /// Story card: a 21pt Bold headline over a 16pt Regular gist in system sans,
-    /// with compact and dense step-downs if a story headline is unusually long.
+    /// Story card: a 21pt Semibold headline over a 16pt Regular gist in system
+    /// sans, with compact and dense step-downs if a story headline is unusually
+    /// long. Semibold, not Bold: next to the blog's Cards, which set headlines in
+    /// Inter at 650, a Bold system-font headline read heavier.
     /// As on the blog's Cards, the headline's lines are balanced and the gist
     /// never ends on a word of its own.
     private func standardBody(ink: Color, layout: CardLayout) -> some View {
         let (titleSize, codeSize, titleWeight, tracking, titleLeading, gistSize, spacing):
             (CGFloat, CGFloat, Font.Weight, CGFloat, CGFloat, CGFloat, CGFloat) = switch layout {
             case .compactHeadline:
-                (18, 16.5, .bold, -0.3, 2.5, 15.5, 11)
+                (18, 16.5, .semibold, -0.3, 2.5, 15.5, 11)
             case .denseHeadline:
-                (15, 14, .semibold, -0.15, 3, 14.5, 10)
+                (15, 14, .medium, -0.15, 3, 14.5, 10)
             case .standard, .prompt:
-                (21, 19, .bold, -0.4, 2.5, 16, 12)
+                (21, 19, .semibold, -0.4, 2.5, 16, 12)
             }
         let textWidth = Self.size.width - 2 * Self.padding
 
@@ -882,7 +888,7 @@ struct Poster: View {
         }
     }
 
-    /// Prompt Reading Card (every prompt): the gist leads as a bold summary, then
+    /// Prompt Reading Card (every prompt): the gist leads as a semibold summary, then
     /// the prompt in a subtle inset surface with a Copy icon in its bottom-right
     /// corner, then "@handle  link ↗" under the box, where story cards put it.
     /// Like a story, the group sits in the middle of the card when it fits; a prompt
@@ -895,7 +901,7 @@ struct Poster: View {
             Spacer(minLength: 12)
 
             if let gist = card.item.gist {
-                Text(styled(gist, font: Theme.body(15, .bold), code: .system(size: 14, weight: .bold, design: .monospaced)))
+                Text(styled(gist, font: Theme.body(15, .semibold), code: .system(size: 14, weight: .semibold, design: .monospaced)))
                     .kerning(-0.3)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
