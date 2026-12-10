@@ -121,6 +121,10 @@ final class MenuBarStatusItem: NSObject {
         login.state = LoginItem.isEnabled ? .on : .off
         menu.addItem(login)
         menu.addItem(makeItem(model.movePlacementTitle, action: #selector(togglePlacement)))
+        let arrows = makeItem(CardArrowKeys.menuTitle, action: #selector(swapCardArrows))
+        arrows.state = model.cardArrowKeys == .upForNext ? .on : .off
+        if #available(macOS 14.4, *) { arrows.subtitle = CardArrowKeys.menuSubtitle }
+        menu.addItem(arrows)
 
         menu.addItem(.separator())
         menu.addItem(makeItem("About \(Product.name)", action: #selector(showAbout)))
@@ -147,6 +151,7 @@ final class MenuBarStatusItem: NSObject {
     @objc private func openDayOnBlog() { if let day = model.day { model.open(day.url) } }
     @objc private func toggleLoginItem() { LoginItem.setEnabled(!LoginItem.isEnabled) }
     @objc private func togglePlacement() { model.setPlacement(model.placement == .menuBar ? .notch : .menuBar) }
+    @objc private func swapCardArrows() { model.cardArrowKeys = model.cardArrowKeys.swapped }
     @objc private func showAbout() { model.showAbout() }
     @objc private func checkForUpdates() { model.checkForUpdates() }
     @objc private func reportBug() { model.reportBug() }
