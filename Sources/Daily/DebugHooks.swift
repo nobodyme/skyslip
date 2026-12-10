@@ -79,11 +79,13 @@ final class DebugHooks {
         }
 
         Publishers.CombineLatest(model.$state, model.$viewMode)
-            .map { state, view in (state.mode, view, state.dayIndex, state.cardIndex) }
+            .map { state, view in (state.mode, view, state.dayIndex, state.cardIndex, state.isPromptSheetOpen) }
             .removeDuplicates { $0 == $1 }
             .dropFirst()
             .debounce(for: .milliseconds(700), scheduler: RunLoop.main)
-            .sink { [weak self] mode, view, day, card in self?.capture("\(mode)-\(view)-day\(day)-card\(card)") }
+            .sink { [weak self] mode, view, day, card, sheet in
+                self?.capture("\(mode)-\(view)-day\(day)-card\(card)\(sheet ? "-sheet" : "")")
+            }
             .store(in: &cancellables)
         model.$copiedPrompt
             .dropFirst()

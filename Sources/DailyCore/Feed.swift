@@ -78,6 +78,10 @@ public struct Feed: Codable, Equatable, Sendable {
         public var accent: String?
         /// The colour of the section's bullet in List and Peek, and of its wing on the pill.
         public var mark: String { accent ?? shades.first ?? "#8B949E" }
+        /// The section's colour bright enough to read on its own dark posters: the
+        /// mark at OKLCH lightness 0.82, a little more saturated. A prompt card's
+        /// "Show full prompt" and its sheet's Copy prompt button are set in it.
+        public var highlight: RGB { RGB(hex: mark).withLightness(0.82, chromaScale: 1.15) }
         /// Dark text on a light colour (Builders' orange, Product launches' yellow).
         /// Its posters aren't darkened and its text isn't faded, as either would take
         /// dark text below 4.5:1, as on the blog.

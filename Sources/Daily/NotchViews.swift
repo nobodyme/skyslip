@@ -634,7 +634,11 @@ enum WrapWidths {
 
     /// A headline in the system font at `size` and `weight`, balanced.
     static func headline(_ text: String, size: CGFloat, codeSize: CGFloat, weight: Font.Weight, kerning: CGFloat, maxWidth: CGFloat) -> CGFloat {
-        let nsWeight: NSFont.Weight = weight == .semibold ? .semibold : .bold
+        let nsWeight: NSFont.Weight = switch weight {
+            case .medium: .medium
+            case .semibold: .semibold
+            default: .bold
+        }
         return cached("h|\(size)|\(codeSize)|\(nsWeight.rawValue)|\(kerning)|\(maxWidth)|\(text)") {
             TextWrap(text,
                      font: NSFont.systemFont(ofSize: size, weight: nsWeight),
@@ -653,6 +657,58 @@ enum WrapWidths {
                 .prettyWidth(maxWidth: maxWidth)
         }
     }
+
+    /// How many lines text in the regular system font at `size` takes at `width`.
+    static func lineCount(_ text: String, size: CGFloat, width: CGFloat) -> Int {
+        Int(cached("n|\(size)|\(width)|\(text)") { Double(body(text, size: size).layout(width: width).lines) })
+    }
+
+    /// How many lines to show of text cut at `limit` lines (`TextWrap.linesShown`).
+    static func linesShown(_ text: String, size: CGFloat, width: CGFloat, limit: Int) -> Int {
+        Int(cached("s|\(size)|\(width)|\(limit)|\(text)") { Double(body(text, size: size).linesShown(limit: limit, width: width)) })
+    }
+
+    private static func body(_ text: String, size: CGFloat) -> TextWrap {
+        TextWrap(text, font: NSFont.systemFont(ofSize: size), code: NSFont.monospacedSystemFont(ofSize: size - 1, weight: .regular))
+    }
+
+    /// The `.lineSpacing` that sets system text at `size` on lines `lineHeight`
+    /// times its size, as CSS `line-height` does. SwiftUI adds it to its own
+    /// line height, which it rounds to whole points (19pt for 15pt text, where
+    /// the font's metrics say 17.7), so that's measured rather than worked out.
+    static func lineSpacing(size: CGFloat, lineHeight: CGFloat) -> CGFloat {
+        max(0, size * lineHeight - naturalLineHeight(size: size))
+    }
+
+    /// SwiftUI's line height for the system font at `size`, with no extra
+    /// spacing. Measured once per size: there are only a handful.
+    static func naturalLineHeight(size: CGFloat) -> CGFloat {
+        if let hit = naturalLineHeights[size] { return hit }
+        func height(_ text: String) -> CGFloat {
+            NSHostingView(rootView: Text(text).font(Theme.body(size)).fixedSize()).fittingSize.height
+        }
+        let value = height("A\nA") - height("A")
+        naturalLineHeights[size] = value
+        return value
+    }
+
+    private static var naturalLineHeights: [CGFloat: CGFloat] = [:]
+
+    /// How far below the top of system text at `size` its capitals start:
+    /// SwiftUI's first baseline less the font's cap height. Bigger text starts
+    /// lower in its box, but not in proportion (SwiftUI rounds the baseline to
+    /// whole points), so it's measured once per size, like the line height.
+    static func capTop(size: CGFloat) -> CGFloat {
+        if let hit = capTops[size] { return hit }
+        let view = NSHostingView(rootView: Text("H").font(Theme.body(size)).fixedSize())
+        view.frame.size = view.fittingSize
+        view.layoutSubtreeIfNeeded()
+        let value = view.firstBaselineOffsetFromTop - NSFont.systemFont(ofSize: size).capHeight
+        capTops[size] = value
+        return value
+    }
+
+    private static var capTops: [CGFloat: CGFloat] = [:]
 
     private static func cached(_ key: String, _ width: () -> Double) -> CGFloat {
         if let hit = cache[key] { return hit }
@@ -772,8 +828,12 @@ struct Poster: View {
 
     @State private var drag: DragState = .idle
     @State private var dragToken = 0
-    @State private var promptBoxFrame: CGRect = .zero
+    @State private var promptFrame: CGRect = .zero
     @GestureState private var isGestureActive = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The prompt sheet slides up like the mock's `cubic-bezier(.2, .8, .2, 1)`.
+    private static let sheetMotion = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32)
 
     var body: some View {
         let ink = Color(hex: card.section.ink)
@@ -798,16 +858,29 @@ struct Poster: View {
             .padding(.horizontal, Self.padding)
             .padding(.vertical, 18)
             .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
+
+            if layout == .prompt, model.isPromptSheetOpen {
+                promptSheet(ink: ink)
+                    .frame(width: Self.size.width, height: Self.size.height)
+                    .background(Color(card.poster))
+                    .transition(.move(edge: .bottom))
+                    .zIndex(1)
+            }
         }
+        // However it opens or closes (its buttons, Esc), the sheet slides; with
+        // Reduce motion it just appears and goes.
+        .animation(reduceMotion ? nil : Self.sheetMotion, value: model.isPromptSheetOpen)
         .foregroundStyle(ink)
         .frame(width: Self.size.width, height: Self.size.height)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(card.poster)))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
         .coordinateSpace(name: "poster")
-        .onPreferenceChange(PromptBoxFrameKey.self) { promptBoxFrame = $0 }
+        .onPreferenceChange(PromptFrameKey.self) { promptFrame = $0 }
         .offset(y: drag.offset)
-        .gesture(pressOrDrag)
+        // With the sheet up, only its own buttons and scrolling take input: no
+        // click through to the post, no dragging the card from under it.
+        .gesture(pressOrDrag, including: model.isPromptSheetOpen ? .subviews : .all)
         .onChange(of: isGestureActive) { _, active in
             guard !active else { return }
             let token = dragToken
@@ -839,19 +912,21 @@ struct Poster: View {
         .kerning(0.8)
     }
 
-    /// Story card: a 21pt Bold headline over a 16pt Regular gist in system sans,
-    /// with compact and dense step-downs if a story headline is unusually long.
+    /// Story card: a 21pt Semibold headline over a 16pt Regular gist in system
+    /// sans, with compact and dense step-downs if a story headline is unusually
+    /// long. Semibold, not Bold: next to the blog's Cards, which set headlines in
+    /// Inter at 650, a Bold system-font headline read heavier.
     /// As on the blog's Cards, the headline's lines are balanced and the gist
     /// never ends on a word of its own.
     private func standardBody(ink: Color, layout: CardLayout) -> some View {
         let (titleSize, codeSize, titleWeight, tracking, titleLeading, gistSize, spacing):
             (CGFloat, CGFloat, Font.Weight, CGFloat, CGFloat, CGFloat, CGFloat) = switch layout {
             case .compactHeadline:
-                (18, 16.5, .bold, -0.3, 2.5, 15.5, 11)
+                (18, 16.5, .semibold, -0.3, 2.5, 15.5, 11)
             case .denseHeadline:
-                (15, 14, .semibold, -0.15, 3, 14.5, 10)
+                (15, 14, .medium, -0.15, 3, 14.5, 10)
             case .standard, .prompt:
-                (21, 19, .bold, -0.4, 2.5, 16, 12)
+                (21, 19, .semibold, -0.4, 2.5, 16, 12)
             }
         let textWidth = Self.size.width - 2 * Self.padding
 
@@ -882,131 +957,176 @@ struct Poster: View {
         }
     }
 
-    /// Prompt Reading Card (every prompt): the gist leads as a bold summary, then
-    /// the prompt in a subtle inset surface with a Copy icon in its bottom-right
-    /// corner, then "@handle  link ↗" under the box, where story cards put it.
-    /// Like a story, the group sits in the middle of the card when it fits; a prompt
-    /// too long to fit fills the room left and its text scrolls above an icon that
-    /// stays put, with the links still in view below.
+    /// Prompt card, laid out like a story card: the gist is the headline (18.5pt
+    /// Semibold, balanced) and the prompt the body under it, in quotes, with no
+    /// box. The prompt's size steps down with its length (`PromptType`). Then
+    /// "@handle  link ↗" with the Copy icon at the end of that row. Like a story,
+    /// the group sits in the middle of the card.
+    /// A prompt longer than 7 lines stops there under a fade, with "Show full
+    /// prompt" opening the whole of it in a sheet over the card. The card itself
+    /// never scrolls, so a swipe anywhere on it pages to the next card.
     private func promptBody(ink: Color) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let textWidth = Self.size.width - 2 * Self.padding
+        // The headline's last line to the prompt's first capitals is the same
+        // whatever the prompt's size: 12pt to a 15pt prompt's box, less for
+        // bigger type, which starts lower in its box.
+        let promptSize = CGFloat(PromptType.of(card.item.title).size)
+        let headlineGap = 12 + WrapWidths.capTop(size: 15) - WrapWidths.capTop(size: promptSize)
+        return VStack(alignment: .leading, spacing: 0) {
             headerRow
                 .layoutPriority(2)
             Spacer(minLength: 12)
 
             if let gist = card.item.gist {
-                Text(styled(gist, font: Theme.body(15, .bold), code: .system(size: 14, weight: .bold, design: .monospaced)))
-                    .kerning(-0.3)
-                    .lineSpacing(2)
+                let size: CGFloat = 18.5, kerning = -0.025 * size
+                Text(styled(gist, font: Theme.body(size, .semibold), code: .system(size: size - 1, weight: .semibold, design: .monospaced)))
+                    .kerning(kerning)
+                    .lineSpacing(WrapWidths.lineSpacing(size: size, lineHeight: 1.24))
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 12)
-                    .layoutPriority(2)
+                    .frame(width: WrapWidths.headline(gist, size: size, codeSize: size - 1, weight: .semibold,
+                                                      kerning: kerning, maxWidth: textWidth),
+                           alignment: .leading)
+                    .padding(.bottom, headlineGap)
             }
 
-            ViewThatFits(in: .vertical) {
-                // Fits completely: hugs the prompt tightly with no ScrollView, so
-                // trackpad swipes anywhere on the card page straight to the next card.
-                // The Copy icon gets a row of its own under the text, as in a long
-                // prompt; on the last line of text it gets lost.
-                VStack(alignment: .trailing, spacing: 4) {
-                    promptText(ink: ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding([.horizontal, .top], 14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    copyButton(ink: ink)
-                        .padding(.trailing, 9)
-                        .padding(.bottom, 11)
-                }
-                .background(promptBoxBackground(ink: ink))
+            promptText(ink: ink, width: textWidth)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: PromptFrameKey.self, value: proxy.frame(in: .named("poster")))
+                    }
+                )
 
-                // Overflows the card height: fills the space left between the gist
-                // and the links, and scrolls the prompt text without ever moving the
-                // Copy icon or clipping chrome.
-                overflowingPromptBox(ink: ink)
+            HStack(alignment: .center, spacing: 12) {
+                attributionLinks(ink: ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                copyButton(ink: ink)
             }
-            .background(
-                GeometryReader { proxy in
-                    Color.clear.preference(key: PromptBoxFrameKey.self, value: proxy.frame(in: .named("poster")))
-                }
-            )
-            .layoutPriority(1)
-
-            attributionLinks(ink: ink)
-                .padding(.top, 12)
-                .layoutPriority(2)
+            .padding(.top, 12)
 
             Spacer(minLength: 12)
         }
     }
 
-    private func promptText(ink: Color) -> some View {
-        Text(styled(quotedPrompt,
-                    font: Theme.body(13, .medium),
-                    code: .system(size: 12, weight: .medium, design: .monospaced)))
-            .lineSpacing(3.5)
-            .foregroundStyle(ink.opacity(0.95))
-    }
-
-    private func promptBoxBackground(ink: Color) -> some View {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(ink.opacity(0.10))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(ink.opacity(0.16), lineWidth: 1)
-            )
-    }
-
-    private func overflowingPromptBox(ink: Color) -> some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            scrollingPromptText(ink: ink)
-                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-            copyButton(ink: ink)
-                .padding(.trailing, 9)
-                .padding(.bottom, 11)
-        }
-        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-        .background(promptBoxBackground(ink: ink))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    /// Only the prompt text scrolls; the Copy icon below it stays in view.
-    @ViewBuilder
-    private func scrollingPromptText(ink: Color) -> some View {
-        if isSnapshot {
-            // ImageRenderer draws nothing inside a ScrollView, so snapshot mode
-            // renders the top of the prompt inside a bounded GeometryReader with
-            // a soft bottom fade and scroll thumb so it never expands past the card.
-            ZStack(alignment: .topTrailing) {
-                GeometryReader { space in
-                    promptText(ink: ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 14)
-                        .padding(.trailing, 20)
-                        .padding(.top, 14)
-                        .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
-                        .clipped()
-                        .mask(
-                            VStack(spacing: 0) {
-                                Color.black
-                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                                    .frame(height: 36)
-                            }
-                        )
+    /// The prompt as the card's body: regular weight, 88% ink. Up to 7 lines it
+    /// shows whole; past that, the first 7 under a 40pt fade, and "Show full
+    /// prompt" in the section's bright colour under them.
+    private func promptText(ink: Color, width: CGFloat) -> some View {
+        let type = PromptType.of(card.item.title)
+        let size = CGFloat(type.size)
+        let spacing = WrapWidths.lineSpacing(size: size, lineHeight: type.lineHeight)
+        let lines = WrapWidths.lineCount(quotedPrompt, size: size, width: width)
+        let isCut = lines > PromptType.maxLines
+        // Never wrap a 7-line prompt to 8 for the sake of its last line.
+        let textWidth = lines >= PromptType.maxLines ? width : WrapWidths.gist(quotedPrompt, size: size, maxWidth: width)
+        let text = Text(styled(quotedPrompt, font: Theme.body(size), code: .system(size: size - 1, design: .monospaced)))
+            .lineSpacing(spacing)
+            .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.88))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: textWidth, alignment: .leading)
+        return VStack(alignment: .leading, spacing: 0) {
+            if isCut {
+                // Down to the last line shown's descenders, short of the next
+                // line's tops. That's the 7th, unless the cut falls on a blank
+                // line between paragraphs: then the one with words above it.
+                let lines = CGFloat(WrapWidths.linesShown(quotedPrompt, size: size, width: width, limit: PromptType.maxLines))
+                let height = ceil(lines * WrapWidths.naturalLineHeight(size: size) + (lines - 0.5) * spacing)
+                text
+                    .frame(height: height, alignment: .top)
+                    .clipped()
+                    .mask(
+                        VStack(spacing: 0) {
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                .frame(height: 40)
+                        }
+                    )
+                Button { model.openPromptSheet() } label: {
+                    Text("Show full prompt")
+                        .font(Theme.body(13, .semibold))
+                        .foregroundStyle(Color(card.section.highlight))
+                        .frame(height: 28)
+                        .contentShape(Rectangle())
                 }
-                Capsule()
-                    .fill(ink.opacity(0.32))
-                    .frame(width: 3, height: 84)
-                    .padding(.top, 12)
-                    .padding(.trailing, 6)
+                .buttonStyle(.plain)
+                .padding(.top, 6)
+                .padding(.bottom, -4)
+                .help("Show the whole prompt")
+            } else {
+                text
+            }
+        }
+    }
+
+    /// The whole prompt, over the card in its colour: "PROMPT" and × where the
+    /// card's header row was, the prompt at 15pt scrolling in the room between,
+    /// and a full-width Copy prompt button at the foot.
+    private func promptSheet(ink: Color) -> some View {
+        let size: CGFloat = 15
+        let copied = model.copiedPrompt == card.item.title
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("PROMPT")
+                    .font(Theme.heading(10, .semibold))
+                    .kerning(0.8)
+                    .foregroundStyle(ink.opacity(0.66))
+                Spacer()
+                Button { model.closePromptSheet() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(ink)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -9)
+                .padding(.trailing, -8)
+                .help("Close (Esc)")
+                .accessibilityLabel("Close")
+            }
+            .frame(height: 12)
+
+            sheetText(ink: ink, size: size)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+            Button { model.copyPrompt(card.item.title) } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(copied ? "Copied" : "Copy prompt")
+                        .font(Theme.body(13, .semibold))
+                }
+                .foregroundStyle(Color(card.poster))
+                .frame(maxWidth: .infinity)
+                .frame(height: 34)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(card.section.highlight)))
+                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(copied ? "Copied" : "Copy prompt")
+        }
+        .padding(.horizontal, Self.padding)
+        .padding(.top, 18)
+        .padding(.bottom, 18)
+    }
+
+    @ViewBuilder
+    private func sheetText(ink: Color, size: CGFloat) -> some View {
+        let text = Text(styled(card.item.title, font: Theme.body(size), code: .system(size: size - 1, design: .monospaced)))
+            .lineSpacing(WrapWidths.lineSpacing(size: size, lineHeight: 1.55))
+            .foregroundStyle(ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        if isSnapshot {
+            // ImageRenderer draws nothing inside a ScrollView: show the top of it.
+            GeometryReader { space in
+                text.frame(width: space.size.width, height: space.size.height, alignment: .top).clipped()
             }
         } else {
             ScrollView(.vertical) {
-                promptText(ink: ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding([.horizontal, .top], 14)
-                    .padding(.bottom, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                // Room on the right for the scroller, which overlays the text.
+                text.padding(.trailing, 8)
             }
+            .padding(.trailing, -8)
             .scrollIndicators(.automatic)
         }
     }
@@ -1033,18 +1153,21 @@ struct Poster: View {
             .padding(.top, 6)
     }
 
-    /// Icon only: the box around the prompt already says what it copies. A tick
-    /// for 2 seconds once copied, as on the blog's Cards.
+    /// Icon only, at the end of the handle's row: on a prompt card there's one
+    /// thing to copy. A tick for 2 seconds once copied, as on the blog's Cards.
+    /// Its 30pt target reaches past the row, so it doesn't push the row apart.
     private func copyButton(ink: Color) -> some View {
         let copied = model.copiedPrompt == card.item.title
         return Button { model.copyPrompt(card.item.title) } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 12.5, weight: copied ? .bold : .medium))
+                .font(.system(size: 13, weight: copied ? .bold : .medium))
                 .foregroundStyle(ink.opacity(0.85))
-                .frame(width: 22, height: 22)
+                .frame(width: 30, height: 30)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.vertical, -7)
+        .padding(.trailing, -7)
         .help(copied ? "Copied" : "Copy prompt")
         .accessibilityLabel(copied ? "Copied" : "Copy prompt")
     }
@@ -1076,7 +1199,8 @@ struct Poster: View {
             .onEnded { value in
                 guard case .dragging(let offset) = drag else {
                     drag = .idle
-                    if !promptBoxFrame.contains(value.startLocation) {
+                    // A click on the prompt reads it rather than leaving for X.
+                    if !promptFrame.contains(value.startLocation) {
                         model.open(card.item.url)
                     }
                     return
@@ -1095,7 +1219,7 @@ struct Poster: View {
     }
 }
 
-private struct PromptBoxFrameKey: PreferenceKey {
+private struct PromptFrameKey: PreferenceKey {
     static var defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         let next = nextValue()
