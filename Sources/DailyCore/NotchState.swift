@@ -201,6 +201,22 @@ public struct NotchState: Equatable, Sendable {
 
     // MARK: Navigation
 
+    /// Whether ↑ (1) or ↓ (-1) has a card to move to, for dimming the key hint.
+    public func canMoveCard(by step: Int) -> Bool {
+        cards.indices.contains(cardIndex + step)
+    }
+
+    /// Whether ← goes somewhere: an older day here, or the blog past the oldest one.
+    public var hasOlderDay: Bool {
+        guard let feed else { return false }
+        return feed.older(than: dayIndex) != .none
+    }
+
+    /// Whether → has a newer day to show.
+    public var hasNewerDay: Bool {
+        feed?.newer(than: dayIndex) != nil
+    }
+
     /// True if there was a card to move to.
     @discardableResult
     public mutating func moveCard(by step: Int) -> Bool {
