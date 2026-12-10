@@ -100,6 +100,7 @@ enum Snapshot {
             ("6f-listen-cards-dark-ink", .expanded, .cards, darkInk, false, .notch, .preview),
             ("6g-listen-cards-paused-last", .expanded, .cards, briefing.stories.count - 1, true, .notch, .preview),
             ("6h-listen-list", .expanded, .list, 2, false, .notch, .preview),
+            ("6h2-listen-cards-prompt", .expanded, .cards, briefing.stories.firstIndex(where: \.isPrompt), false, .notch, .preview),
             ("6i-listen-menubar-cards", .expanded, .cards, darkInk, false, .menuBar, .preview),
         ]
         for (name, mode, viewMode, story, paused, placement, geometry) in listening {
