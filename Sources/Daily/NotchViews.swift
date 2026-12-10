@@ -169,7 +169,7 @@ struct PillView: View {
             HStack(spacing: 3) {
                 ForEach(day.sections.filter { !$0.isPrompts }) { section in
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(Color(hex: section.shades.first ?? "#8B949E"))
+                        .fill(Color(hex: section.mark))
                         .frame(width: 8, height: 8)
                 }
             }
@@ -232,7 +232,7 @@ struct PeekView: View {
 
             if let top = day.topStory ?? day.cards.first {
                 // At most 4 lines, then "…". The same room above the buttons at any length.
-                ItemRow(model: model, item: top.item, colour: top.section.shades.first ?? "#8B949E")
+                ItemRow(model: model, item: top.item, colour: top.section.mark)
                     .lineLimit(4)
                     .padding(.bottom, 12)
             }
@@ -451,7 +451,7 @@ struct DailyList: View {
                         // or the lazy stack draws only one of two rows that share one:
                         // the card's number in the day.
                         ForEach(section.items.indices.map { ((starts[section.heading] ?? 0) + $0, section.items[$0]) }, id: \.0) { card, item in
-                            ItemRow(model: model, item: item, colour: section.shades.first ?? "#8B949E", isBeingRead: card == reading)
+                            ItemRow(model: model, item: item, colour: section.mark, isBeingRead: card == reading)
                                 .padding(.bottom, 28)
                                 .id(card)
                         }

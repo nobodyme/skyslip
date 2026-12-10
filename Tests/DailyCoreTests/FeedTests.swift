@@ -75,6 +75,22 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(feed.older(than: 0), .none)
     }
 
+    /// Prompts' posters are a near-black teal, so the feed gives its bullet a colour of its own.
+    func testASectionsMarkIsItsAccentOrElseItsBaseShade() throws {
+        let json = """
+        {"version":1,"days":[{"date":"2026-12-10","url":"https://example.com/d/","sections":[
+          {"heading":"Top story","shades":["#2C47D8","#4C63DE"],"ink":"#FFFFFF",
+           "items":[{"kind":"story","title":"T","handle":"h","url":"https://x.com/h/status/1","extras":[]}]},
+          {"heading":"Prompts of the day","shades":["#102625","#102726"],"ink":"#FFFFFF","accent":"#0F766E",
+           "items":[{"kind":"prompt","title":"P","handle":"h","url":"https://x.com/h/status/2","extras":[]}]}]}]}
+        """
+        let sections = try Feed.decode(Data(json.utf8)).latest.sections
+        XCTAssertEqual(sections.map(\.mark), ["#2C47D8", "#0F766E"])
+        XCTAssertEqual(sections[1].shades.first, "#102625", "the poster keeps its own shade")
+        // The fixture was built before the blog sent an accent
+        XCTAssertEqual(try Feed.decode(fixture()).latest.sections.map(\.mark), ["#2C47D8", "#F06A24", "#5D2E86", "#F3C53A", "#34475E", "#5A5F6B"])
+    }
+
     func testIgnoresFieldsItDoesntKnow() throws {
         let json = """
         {"version":1,"newField":true,"days":[{"date":"2026-12-01","url":"https://example.com/d/","mood":"good",
