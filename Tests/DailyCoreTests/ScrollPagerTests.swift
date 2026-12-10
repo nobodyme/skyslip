@@ -66,4 +66,35 @@ final class ScrollPagerTests: XCTestCase {
         pager.reset()
         XCTAssertEqual(pager.handle(phase: .wheel, deltaY: -1, time: 0.04), .next)
     }
+
+    func testSidewaysSwipeChangesTheDayOnce() {
+        var pager = ScrollPager()
+        XCTAssertNil(pager.handle(phase: .began, deltaX: 0, deltaY: 0, time: 0))
+        XCTAssertNil(pager.handle(phase: .changed, deltaX: 20, deltaY: 3, time: 0.01))
+        XCTAssertEqual(pager.handle(phase: .changed, deltaX: 25, deltaY: -4, time: 0.02), .day(.older), "fingers moving right bring the older day")
+        XCTAssertNil(pager.handle(phase: .momentum, deltaX: 60, deltaY: 0, time: 0.5))
+        XCTAssertNil(pager.handle(phase: .began, deltaX: -5, deltaY: 0, time: 1))
+        XCTAssertEqual(pager.handle(phase: .changed, deltaX: -40, deltaY: 0, time: 1.01), .day(.newer))
+    }
+
+    func testSwipeKeepsToTheDirectionItFirstMovedIn() {
+        var pager = ScrollPager()
+        // Starts up, then drifts sideways: still a card, never a day.
+        XCTAssertNil(pager.handle(phase: .began, deltaX: 1, deltaY: -10, time: 0))
+        XCTAssertEqual(pager.axis, .vertical)
+        XCTAssertNil(pager.handle(phase: .changed, deltaX: 60, deltaY: -5, time: 0.01))
+        XCTAssertEqual(pager.handle(phase: .changed, deltaX: 60, deltaY: -20, time: 0.02), .card(.next))
+        // Starts sideways, then drifts up: a day, never a card.
+        XCTAssertNil(pager.handle(phase: .began, deltaX: 10, deltaY: 0, time: 1))
+        XCTAssertEqual(pager.axis, .horizontal)
+        XCTAssertNil(pager.handle(phase: .changed, deltaX: 5, deltaY: -60, time: 1.01))
+        XCTAssertEqual(pager.handle(phase: .changed, deltaX: 30, deltaY: -60, time: 1.02), .day(.older))
+    }
+
+    func testSidewaysWheelChangesTheDay() {
+        var pager = ScrollPager()
+        XCTAssertEqual(pager.handle(phase: .wheel, deltaX: -1, deltaY: 0, time: 0), .day(.newer))
+        XCTAssertNil(pager.handle(phase: .wheel, deltaX: 1, deltaY: 0, time: 0.1), "a fast spin waits")
+        XCTAssertEqual(pager.handle(phase: .wheel, deltaX: 1, deltaY: 0, time: 0.4), .day(.older))
+    }
 }
