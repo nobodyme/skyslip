@@ -523,8 +523,8 @@ final class FlippedView: NSView {
 }
 
 /// One item in List: stories are bulleted paragraphs; a prompt is its summary
-/// and @handle as the bullet, then the prompt in a panel of the section's dark
-/// colour with a small Copy icon at its end.
+/// and @handle as the bullet, then the prompt, without quotes, on a panel of
+/// the section's dark colour with a small Copy icon at its end.
 struct ItemRow: View {
     @ObservedObject var model: NotchModel
     let item: Feed.Item
@@ -581,13 +581,15 @@ struct ItemRow: View {
     /// prompt card sits on it, with a small Copy icon at its end: on the last
     /// line, or beside "Show full prompt" when the prompt is folded.
     private var promptPanel: some View {
-        let quoted = "“\(item.title)”"
+        // No quotes: the panel marks where the prompt starts and ends, as a
+        // code block does. (The card, with no box, keeps them.)
+        let prompt = item.title
         let size = sizes.prompt, spacing = sizes.promptLineSpacing
         // The panel's column, less its padding and the Copy icon's
         let width = sizes.promptColumn.map { $0 - Self.panelLeading - Self.panelTrailing - Self.iconTarget - Self.iconGap }
-        let isLong = width.map { WrapWidths.lineCount(quoted, size: size, width: $0) > PromptType.maxLines } ?? false
+        let isLong = width.map { WrapWidths.lineCount(prompt, size: size, width: $0) > PromptType.maxLines } ?? false
         let isOpen = model.openListPrompts.contains(item.title)
-        let text = Text(styled(quoted, font: Theme.body(size), code: .system(size: sizes.promptCode, design: .monospaced)))
+        let text = Text(styled(prompt, font: Theme.body(size), code: .system(size: sizes.promptCode, design: .monospaced)))
             .foregroundStyle(Theme.gist)
             .lineSpacing(spacing)
             .fixedSize(horizontal: false, vertical: true)
@@ -598,7 +600,7 @@ struct ItemRow: View {
                         text
                     } else {
                         // Down to the last line shown's descenders, as on the card
-                        let lines = CGFloat(WrapWidths.linesShown(quoted, size: size, width: width, limit: PromptType.maxLines))
+                        let lines = CGFloat(WrapWidths.linesShown(prompt, size: size, width: width, limit: PromptType.maxLines))
                         text
                             .frame(height: ceil(lines * WrapWidths.naturalLineHeight(size: size) + (lines - 0.5) * spacing), alignment: .top)
                             .clipped()
