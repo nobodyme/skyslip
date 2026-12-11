@@ -342,7 +342,12 @@ struct DayNav: View {
     }
 }
 
-/// List: the day as bulleted paragraphs under sticky section labels.
+/// List: the day as bulleted paragraphs under section labels.
+///
+/// The stack is eager, not lazy: a day is about 20 paragraphs, laid out once
+/// when it opens. A `LazyVStack` laid each paragraph out again as it scrolled
+/// into view, 10 to 18 ms a time, which dropped frames on a 60 Hz screen. The
+/// labels scroll with the text, since only a lazy stack can pin them.
 struct DailyList: View {
     @ObservedObject var model: NotchModel
     let day: Feed.Day
@@ -367,7 +372,7 @@ struct DailyList: View {
     }
 
     private var content: some View {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+            VStack(alignment: .leading, spacing: 0) {
                 // The blog's 14.5px from the label's baseline to the top of the day's
                 // capitals: 4pt of spacing plus the fonts' own 10pt (the label's
                 // descent and the room above the day's capitals).
@@ -403,7 +408,7 @@ struct DailyList: View {
                 ForEach(day.sections) { section in
                     Section {
                         // IDs must be unique across the whole stack, not just the section,
-                        // or the lazy stack draws only one of two rows that share one.
+                        // or SwiftUI draws only one of two rows that share one.
                         ForEach(section.items.indices.map { ("\(section.heading)-\($0)", section.items[$0]) }, id: \.0) { _, item in
                             // 32pt between posts, and 45pt from a post to the
                             // next section's label, as on the blog
@@ -417,7 +422,6 @@ struct DailyList: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 13)
                             .padding(.bottom, 14)
-                            .background(Color.black)
                     }
                 }
             }
