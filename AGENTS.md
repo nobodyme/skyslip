@@ -25,10 +25,18 @@ A Mac app that shows the blog's Daily AI news in the notch.
 ## Design
 
 - If we are brainstorming a design, create an artifact to show me the diff of before and after with options and your recommendation, then build it based on my suggestions.
-- Make a design artifact an HTML artifact: a claude.ai artifact published from your own HTML (`publish_version` / `publish_files`). Not a Design canvas, where I have to move artboards around to compare them, and not an HTML file left on disk. Put before and after side by side, with buttons to switch between the options and states, so I can see each option against the current app.
 - Before sending a design artifact, open it in the built-in browser and check every before/after frame renders.
 - In design artifacts, mockups should look like the real app: render the states with `--snapshot` rather than redrawing them. Don't leave change markers (dashed outlines, highlights, strike-throughs) on all the time; put them behind a "Highlight changes" toggle that is off by default.
 - When I ask for design suggestions, check how popular apps in the space do it (notch apps, menu bar apps) and include that.
+- When I ask for design variations, build the artifact so I can compare anything with anything:
+  - Every option is pickable, the original included. The original (what ships today) is one entry in the list, not a fixed column.
+  - A multi-select picker on the right lists every option with a checkbox, its short id (Original, N1, M3…) and its name. On a phone it becomes a sticky row of chips along the top.
+  - Each ticked option is a column, side by side, in the order I ticked them. Unticking removes the column. With nothing ticked, show a one-line "tick cards to compare" message. Start with the original and your recommended variation ticked.
+  - Cases stack vertically: when the design has several cases (short / medium / long content, light / dark, states), give each case a labelled row, so every row compares that case across all the ticked columns.
+  - Each column header has the option's id, its name, and a folded "What changes" list that says everything it changes against the original.
+  - Keep the ticked options in the URL hash (e.g. `#orig,n1,m3`) so a reload or a shared link reopens the same comparison.
+  - Frames look and behave like the real thing: the app's fonts, `--snapshot` renders for the original, and live where the real one is (scroll, hover, copy). Each frame grows up to its real size, never past it, and is labelled with its % of real size. With many columns, columns keep a readable minimum width and the grid scrolls sideways.
+  - New variations go into the same artifact as new options in the list. Never remove existing ones unless I ask.
 
 ## Code
 
@@ -39,6 +47,7 @@ A Mac app that shows the blog's Daily AI news in the notch.
 - Before raising a PR: `swift test` passes and `scripts/bundle.sh` builds and signs the app.
 - For anything visible, render every state with `.build/debug/Daily --snapshot <dir>` and look at the PNGs.
 - For behaviour (hover, popping, timers, keys), snapshots aren't enough: build a debug bundle (`CONFIGURATION=debug scripts/bundle.sh`), run it with `DAILY_DEBUG=1 DAILY_CAPTURE_DIR="$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/<dir>"`, drive it with `scripts/debug.sh` and read `<dir>/debug.log`, which logs every state change. For hover, put the real pointer on the notch with computer use. A shell can't move the pointer without Accessibility permission; don't ask me to grant it.
+- GIFs, videos and other animations for the README, docs or PRs must work on a phone too, not only on desktop. Check them in the iPhone simulator's Safari (it's WebKit, like the GitHub app): open the page on GitHub, in light and dark, and watch the whole loop. Keep them small, under about 1 MB, and tell me the size: everything committed stays in the repo's history. Animate an SVG with SMIL (`<animate>`) over plain SVG shapes and `<image>`s rather than making a GIF, and never wrap HTML in a `<foreignObject>`: WebKit draws that half blank or in the wrong place.
 - Run one copy at a time: two copies both draw over the notch. Quit the copies you started when you're done (`pkill -x Daily`). It has no Dock icon, so it's not in Force Quit.
 
 ## PRs and branches

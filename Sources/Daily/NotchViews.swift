@@ -371,7 +371,12 @@ struct DayNav: View {
     }
 }
 
-/// List: the day as bulleted paragraphs under sticky section labels.
+/// List: the day as bulleted paragraphs under section labels.
+///
+/// The stack is eager, not lazy: a day is about 20 paragraphs, laid out once
+/// when it opens. A `LazyVStack` laid each paragraph out again as it scrolled
+/// into view, 10 to 18 ms a time, which dropped frames on a 60 Hz screen. The
+/// labels scroll with the text, since only a lazy stack can pin them.
 struct DailyList: View {
     @ObservedObject var model: NotchModel
     let day: Feed.Day
@@ -388,15 +393,8 @@ struct DailyList: View {
             }
             .clipped()
         } else {
-            ScrollViewReader { reader in
-                ScrollView { content }
-                    .scrollIndicators(.never)
-                    // Follows the story being read aloud, as Cards does.
-                    .onChange(of: model.listening?.current?.card) { _, card in
-                        guard let card else { return }
-                        withAnimation(.easeInOut(duration: 0.35)) { reader.scrollTo(card, anchor: UnitPoint(x: 0, y: 0.25)) }
-                    }
-            }
+            // Follows the story being read aloud, as Cards does.
+            ResponsiveScrollView(scrollTo: model.listening?.current?.card) { content }
         }
     }
 
@@ -412,7 +410,7 @@ struct DailyList: View {
     }
 
     private var content: some View {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+            VStack(alignment: .leading, spacing: 0) {
                 // The blog's 14.5px from the label's baseline to the top of the day's
                 // capitals: 4pt of spacing plus the fonts' own 10pt (the label's
                 // descent and the room above the day's capitals).
@@ -450,14 +448,14 @@ struct DailyList: View {
                 ForEach(day.sections) { section in
                     Section {
                         // IDs must be unique across the whole stack, not just the section,
-                        // or the lazy stack draws only one of two rows that share one:
+                        // or SwiftUI draws only one of two rows that share one:
                         // the card's number in the day.
                         ForEach(section.items.indices.map { ((starts[section.heading] ?? 0) + $0, section.items[$0]) }, id: \.0) { card, item in
                             // 32pt between posts, and 45pt from a post to the
                             // next section's label, as on the blog
                             ItemRow(model: model, item: item, colour: section.mark, isBeingRead: card == reading)
                                 .padding(.bottom, 32)
-                                .id(card)
+                                .responsiveScrollTarget(card)
                         }
                     } header: {
                         Text(section.heading.uppercased()).kerning(0.6)
@@ -466,13 +464,192 @@ struct DailyList: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 13)
                             .padding(.bottom, 14)
-                            .background(Color.black)
                     }
                 }
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 20)
     }
+}
+
+/// A vertical scroller for SwiftUI content that scrolls the way other Mac apps
+/// do. SwiftUI's own `ScrollView` opts out of AppKit's responsive scrolling
+/// (`isCompatibleWithResponsiveScrolling` is false for it), so it moves with
+/// each scroll event as it arrives instead of in step with the display, and
+/// the List judders a little next to Messages. This is a plain `NSScrollView`,
+/// which keeps responsive scrolling, with the content hosted inside it.
+struct ResponsiveScrollView<Content: View>: NSViewRepresentable {
+    let content: Content
+    /// The row (marked with `responsiveScrollTarget`) to bring into view, a
+    /// quarter of the way down: the story being read aloud.
+    var target: Int?
+
+    init(scrollTo target: Int? = nil, @ViewBuilder content: () -> Content) {
+        self.content = content()
+        self.target = target
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.contentView = FlippedClipView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
+        scroll.horizontalScrollElasticity = .none
+        scroll.automaticallyAdjustsContentInsets = false
+
+        let host = FirstMouseHostingView(rootView: AnyView(EmptyView()))
+        host.sizingOptions = [.intrinsicContentSize]
+        host.translatesAutoresizingMaskIntoConstraints = false
+        let document = FlippedView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(host)
+        scroll.documentView = document
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            host.topAnchor.constraint(equalTo: document.topAnchor),
+            host.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+        ])
+
+        // The content is laid out at the scroller's width, so its height is
+        // right for that width. Follow the width when the panel resizes.
+        scroll.contentView.postsFrameChangedNotifications = true
+        context.coordinator.observe(scroll)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.content = AnyView(content.environment(\.self, context.environment))
+        context.coordinator.update(scroll)
+        context.coordinator.scroll(scroll, to: target)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor
+    final class Coordinator {
+        var content = AnyView(EmptyView())
+        private var observer: NSObjectProtocol?
+        /// Each marked row's top in the content, as last laid out.
+        private var tops: [Int: CGFloat] = [:]
+        private var target: Int?
+        /// The target last scrolled to, so the view moves only when it changes.
+        private var shown: Int?
+        private weak var scroll: NSScrollView?
+        private var animation: Timer?
+
+        func observe(_ scroll: NSScrollView) {
+            observer = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: .main
+            ) { [weak self, weak scroll] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let scroll else { return }
+                    self.update(scroll)
+                }
+            }
+        }
+
+        func update(_ scroll: NSScrollView) {
+            guard let host = scroll.documentView?.subviews.first as? FirstMouseHostingView<AnyView> else { return }
+            let width = scroll.contentView.bounds.width
+            host.rootView = AnyView(
+                content.frame(width: max(width, 1))
+                    .coordinateSpace(name: ScrollTargetTops.space)
+                    .onPreferenceChange(ScrollTargetTops.self) { [weak self] tops in
+                        MainActor.assumeIsolated {
+                            guard let self else { return }
+                            self.tops = tops
+                            // Laid out after the target changed (the first layout):
+                            // scroll now, outside this layout pass.
+                            if self.shown != self.target {
+                                DispatchQueue.main.async { [weak self] in
+                                    guard let self, let scroll = self.scroll else { return }
+                                    self.scroll(scroll, to: self.target)
+                                }
+                            }
+                        }
+                    }
+            )
+        }
+
+        /// Brings `target`'s row a quarter of the way down, easing there unless
+        /// it's the first time (the List just opened) or Reduce Motion is on.
+        func scroll(_ scroll: NSScrollView, to target: Int?) {
+            self.scroll = scroll
+            self.target = target
+            guard let target, target != shown, let top = tops[target] else { return }
+            let first = shown == nil
+            shown = target
+            let visible = scroll.contentView.bounds.height
+            let height = scroll.documentView?.frame.height ?? 0
+            let y = min(max(0, top - visible * 0.25), max(0, height - visible))
+            animation?.invalidate()
+            animation = nil
+            let clip = scroll.contentView
+            if first || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                clip.setBoundsOrigin(NSPoint(x: 0, y: y))
+                scroll.reflectScrolledClipView(clip)
+                return
+            }
+            // An ease of its own: the clip view's animator doesn't move it here.
+            // About 21 ticks, then the timer is gone.
+            let start = clip.bounds.origin.y
+            let began = CACurrentMediaTime()
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self, weak scroll] timer in
+                MainActor.assumeIsolated {
+                    guard let scroll else { timer.invalidate(); return }
+                    let t = min(1, (CACurrentMediaTime() - began) / 0.35)
+                    let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+                    scroll.contentView.setBoundsOrigin(NSPoint(x: 0, y: start + (y - start) * eased))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                    if t >= 1 {
+                        timer.invalidate()
+                        self?.animation = nil
+                    }
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            animation = timer
+        }
+
+        deinit {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            animation?.invalidate()
+        }
+    }
+}
+
+/// Where each row marked with `responsiveScrollTarget` starts in the content.
+struct ScrollTargetTops: PreferenceKey {
+    static let space = "ResponsiveScrollView"
+    static let defaultValue: [Int: CGFloat] = [:]
+    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+extension View {
+    /// Marks a row that `ResponsiveScrollView(scrollTo:)` can bring into view.
+    func responsiveScrollTarget(_ id: Int) -> some View {
+        background(GeometryReader { row in
+            Color.clear.preference(key: ScrollTargetTops.self, value: [id: row.frame(in: .named(ScrollTargetTops.space)).minY])
+        })
+    }
+}
+
+/// Lays the scrolled content out from the top, as SwiftUI's `ScrollView` does.
+final class FlippedClipView: NSClipView {
+    override var isFlipped: Bool { true }
+}
+
+/// The scrolled document: a plain view around the hosted content. It must be
+/// plain: `NSHostingView` overrides `scrollWheel(with:)`, and with it as the
+/// document view AppKit turns responsive scrolling off again.
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }
 
 /// One item in List: stories are bulleted paragraphs, while prompts use a
