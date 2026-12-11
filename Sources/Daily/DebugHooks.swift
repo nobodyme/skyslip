@@ -87,9 +87,14 @@ final class DebugHooks {
                 self?.capture("\(mode)-\(view)-day\(day)-card\(card)\(sheet ? "-sheet" : "")")
             }
             .store(in: &cancellables)
-        model.$copiedPrompt
+        model.$copied
             .dropFirst()
-            .sink { prompt in Self.log("copied \(prompt.map { "\"\($0)\"" } ?? "cleared")") }
+            .sink { copied in Self.log("copied \(copied.map { "\($0.what) \"\($0.title)\"" } ?? "cleared")") }
+            .store(in: &cancellables)
+        model.$hoveredItem
+            .dropFirst()
+            .removeDuplicates()
+            .sink { title in Self.log("hoveredItem \(title.map { "\"\($0.prefix(40))\"" } ?? "none")") }
             .store(in: &cancellables)
     }
 

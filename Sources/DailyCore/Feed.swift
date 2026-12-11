@@ -105,6 +105,29 @@ public struct Feed: Codable, Equatable, Sendable {
         /// Other links, shown after the handle.
         public var extras: [Link]
         public var isPrompt: Bool { kind == "prompt" }
+
+        /// The prompt as Copy prompt puts it on the clipboard: its exact text,
+        /// without the backticks that mark code.
+        public var promptText: String { title.replacingOccurrences(of: "`", with: "") }
+
+        /// The whole post as Copy puts it on the clipboard, without the
+        /// backticks that mark code, as the blog's Copy does. A story is its
+        /// headline and gist, who posted it, and the post's link:
+        ///
+        ///     Headline. Gist. (@handle)
+        ///     https://x.com/handle/status/1
+        ///
+        /// A prompt is its summary and who posted it, the prompt, and the link,
+        /// a blank line apart so the prompt stands on its own.
+        public var copyText: String {
+            let plain = { (text: String) in text.replacingOccurrences(of: "`", with: "") }
+            if isPrompt {
+                let lead = gist.map { "\(plain($0)) (@\(handle))" } ?? "@\(handle)"
+                return "\(lead)\n\n\(promptText)\n\n\(url.absoluteString)"
+            }
+            let words = [title, gist].compactMap { $0 }.map(plain).joined(separator: " ")
+            return "\(words) (@\(handle))\n\(url.absoluteString)"
+        }
     }
 
     public struct Link: Codable, Equatable, Sendable {
