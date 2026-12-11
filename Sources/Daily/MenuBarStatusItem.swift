@@ -125,6 +125,16 @@ final class MenuBarStatusItem: NSObject {
         arrows.state = model.cardArrowKeys == .upForNext ? .on : .off
         if #available(macOS 14.4, *) { arrows.subtitle = CardArrowKeys.menuSubtitle }
         menu.addItem(arrows)
+        let textSize = NSMenuItem(title: TextSize.menuTitle, action: nil, keyEquivalent: "")
+        let sizes = NSMenu(title: TextSize.menuTitle)
+        for size in TextSize.menuOrder {
+            let item = makeItem(size.title, action: #selector(pickTextSize(_:)))
+            item.representedObject = size.rawValue
+            item.state = model.textSize == size ? .on : .off
+            sizes.addItem(item)
+        }
+        textSize.submenu = sizes
+        menu.addItem(textSize)
 
         menu.addItem(.separator())
         menu.addItem(makeItem("About \(Product.name)", action: #selector(showAbout)))
@@ -152,6 +162,9 @@ final class MenuBarStatusItem: NSObject {
     @objc private func toggleLoginItem() { LoginItem.setEnabled(!LoginItem.isEnabled) }
     @objc private func togglePlacement() { model.setPlacement(model.placement == .menuBar ? .notch : .menuBar) }
     @objc private func swapCardArrows() { model.cardArrowKeys = model.cardArrowKeys.swapped }
+    @objc private func pickTextSize(_ item: NSMenuItem) {
+        if let raw = item.representedObject as? String, let size = TextSize(rawValue: raw) { model.textSize = size }
+    }
     @objc private func showAbout() { model.showAbout() }
     @objc private func checkForUpdates() { model.checkForUpdates() }
     @objc private func reportBug() { model.reportBug() }

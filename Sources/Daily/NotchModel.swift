@@ -43,6 +43,15 @@ final class NotchModel: ObservableObject {
             DebugHooks.log("cardArrowKeys \(cardArrowKeys.rawValue)")
         }
     }
+    /// How big List's text is set, and the peek's with it, from the right-click
+    /// menu or ⌘+ and ⌘−.
+    @Published var textSize: TextSize {
+        didSet {
+            guard textSize != oldValue else { return }
+            preferences.textSize = textSize
+            DebugHooks.log("textSize \(textSize.rawValue)")
+        }
+    }
     /// Where the app currently lives: in the notch (or top-centre without one),
     /// or as a menu bar icon (auto-selected when another app occupies the notch,
     /// or toggled from the right-click menu).
@@ -110,6 +119,7 @@ final class NotchModel: ObservableObject {
         self.client = client
         self.viewMode = preferences.viewMode
         self.cardArrowKeys = preferences.cardArrowKeys
+        self.textSize = preferences.textSize
         self.state = NotchState(lastSeenDate: preferences.lastSeenDate, lastPeekedDate: preferences.lastPeekedDate)
     }
 
@@ -158,7 +168,7 @@ final class NotchModel: ObservableObject {
     /// then reused, since the panel's frame is asked for on every mouse move.
     var peekHeight: CGFloat {
         guard let day = feed?.latest else { return topInset + 190 }
-        let key = PeekKey(top: (day.topStory ?? day.cards.first)?.item, count: day.count, topInset: topInset)
+        let key = PeekKey(top: (day.topStory ?? day.cards.first)?.item, count: day.count, topInset: topInset, textSize: textSize)
         if let cached = peekHeightCache, cached.key == key { return cached.height }
         let height = PeekView.height(model: self, day: day)
         peekHeightCache = (key, height)
@@ -169,6 +179,7 @@ final class NotchModel: ObservableObject {
         let top: Feed.Item?
         let count: Int
         let topInset: CGFloat
+        let textSize: TextSize
     }
 
     private var peekHeightCache: (key: PeekKey, height: CGFloat)?
@@ -542,7 +553,8 @@ final class NotchModel: ObservableObject {
         hovered: String? = nil,
         promptSheetOpen: Bool = false,
         waitingStatus: WaitingStatus? = nil,
-        placement: Placement = .notch
+        placement: Placement = .notch,
+        textSize: TextSize = .default
     ) -> NotchModel {
         let defaults = UserDefaults(suiteName: "daily-preview")!
         defaults.removePersistentDomain(forName: "daily-preview")
@@ -550,6 +562,7 @@ final class NotchModel: ObservableObject {
         preferences.lastSeenDate = unread ? nil : feed.latest.date
         let model = NotchModel(preferences: preferences, client: nil)
         model.placement = placement
+        model.textSize = textSize
         model.state = NotchState.preview(feed: feed, mode: mode, cardIndex: cardIndex, dayIndex: dayIndex, unread: unread, promptSheetOpen: promptSheetOpen)
         model.viewMode = viewMode
         model.waitingStatus = waitingStatus

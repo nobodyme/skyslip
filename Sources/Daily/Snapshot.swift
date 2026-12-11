@@ -93,19 +93,29 @@ enum Snapshot {
         } + prompts.map { name, feed, at, sheet, copied in
             ((name, NotchModel.Mode.expanded, ViewMode.cards, at.card, at.day, false, copied, false, WaitingStatus?.none, Placement.notch), feed, sheet)
         }
-            // List with the long prompt at the List's end, folded and opened
             // List under the pointer: a story's Copy icon after its links, and a prompt's
             + [("3a6-list-story-hover", false), ("3a7-list-prompt-hover", true)].map { name, end in
                 ((name, NotchModel.Mode.expanded, ViewMode.list, 0, 0, false, false, end, WaitingStatus?.none, Placement.notch), feed, false)
             }
+            // List with the long prompt at the List's end, folded and opened
             + ["3a4-list-prompt-long", "3a5-list-prompt-long-open"].map {
                 (($0, NotchModel.Mode.expanded, ViewMode.list, 0, long.at.day, false, false, true, WaitingStatus?.none, Placement.notch), long.feed, false)
             }
-        for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed, sheet) in all {
-            // The item under the pointer: the top story, or the last prompt
-            let hovered = name.hasSuffix("-hover") ? (listEnd ? feed.latest.cards.last { $0.item.isPrompt } : feed.latest.topStory)?.item.title : nil
-            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, hovered: hovered, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement)
-            if name.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
+        // List and the peek at the text sizes below Large: the same shots,
+        // named "…-text-medium" and "…-text-small".
+        let sized: Set<String> = ["2-peek", "2b-peek-short-story", "2c-peek-long-story",
+                                  "3a-list", "3a2-list-prompts", "3a4-list-prompt-long", "3a5-list-prompt-long-open",
+                                  "3a6-list-story-hover", "3a7-list-prompt-hover"]
+        let runs = all.map { ($0, TextSize.large) } + [TextSize.medium, .small].flatMap { size in
+            all.filter { sized.contains($0.0.0) }.map { ($0, size) }
+        }
+        for (((baseName, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed, sheet), textSize) in runs {
+            let name = textSize == .large ? baseName : "\(baseName)-text-\(textSize.rawValue)"
+            // The List item under the pointer: the top story, or the last prompt
+            let hovered = baseName.hasSuffix("-hover") && viewMode == .list
+                ? (listEnd ? feed.latest.cards.last { $0.item.isPrompt } : feed.latest.topStory)?.item.title : nil
+            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, hovered: hovered, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement, textSize: textSize)
+            if baseName.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
                 model.toggleListPrompt(feed.days[long.at.day].cards[long.at.card].item.title)
             }
             let size = NotchLayout.size(for: mode, model: model)
