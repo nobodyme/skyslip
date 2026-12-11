@@ -15,11 +15,13 @@ import DailyCore
 ///   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 ///   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (press, move dy points down (negative is up) over ms, release)
 ///   scripts/debug.sh swipe:up | swipe:down | swipe:left | swipe:right | swipe:flick | wheel:up | wheel:down
-///   scripts/debug.sh menu | menu:<item> | about | bug-url
+///   scripts/debug.sh menu | menu:<item> | menu@<x>,<y>[:<item>] | about | bug-url
 ///
 /// `menu` right-clicks the middle of the panel, captures the menu that opens
 /// and closes it again. `menu:<item>` types the item's name, as a person can
-/// in any menu, presses → to open its submenu, and captures both together. `about` opens the About window and captures it.
+/// in any menu, presses → to open its submenu, and captures both together.
+/// `menu@<x>,<y>` right-clicks that point instead (points from the panel's
+/// top-left), so a story's own menu opens. `about` opens the About window and captures it.
 /// `bug-url` logs the link *Report a bug…* would open, without opening it.
 ///
 ///   scripts/debug.sh check-updates | windows | quit
@@ -130,6 +132,12 @@ final class DebugHooks {
         case let clock where clock.hasPrefix("clock:"): setClock(String(clock.dropFirst(6)))
         case "menu": openAndCaptureMenu()
         case let menu where menu.hasPrefix("menu:"): openAndCaptureMenu(submenu: String(menu.dropFirst(5)))
+        case let menu where menu.hasPrefix("menu@"):
+            // menu@<x>,<y>[:<item>]
+            let rest = menu.dropFirst(5).split(separator: ":", maxSplits: 1).map(String.init)
+            let xy = rest[0].split(separator: ",").compactMap { Double($0) }
+            guard xy.count == 2 else { Self.log("bad point \(menu)"); break }
+            openAndCaptureMenu(submenu: rest.count > 1 ? rest[1] : nil, at: NSPoint(x: xy[0], y: xy[1]))
         case "about": showAndCaptureAbout()
         case "check-updates": checkForUpdatesAndCapture()
         case "windows": captureOtherWindows()
@@ -255,7 +263,7 @@ final class DebugHooks {
     /// A right-click in the middle of the panel. The menu runs its own event
     /// loop until it closes, so the capture and the close are set up first,
     /// on the menu's own start notification.
-    private func openAndCaptureMenu(submenu: String? = nil) {
+    private func openAndCaptureMenu(submenu: String? = nil, at point: NSPoint? = nil) {
         // Menus open on the main thread, and a nil queue calls back right there.
         menuObserver = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] note in
             MainActor.assumeIsolated {
@@ -295,7 +303,8 @@ final class DebugHooks {
                 RunLoop.main.add(timer, forMode: .common)
             }
         }
-        let location = NSPoint(x: panel.frame.width / 2, y: panel.frame.height - 12)
+        // Points from the panel's top-left; the event's are from its bottom-left
+        let location = point.map { NSPoint(x: $0.x, y: panel.frame.height - $0.y) } ?? NSPoint(x: panel.frame.width / 2, y: panel.frame.height - 12)
         if let event = NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                           windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
             NSApp.postEvent(event, atStart: false)

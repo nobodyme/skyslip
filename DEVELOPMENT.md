@@ -55,6 +55,7 @@ scripts/debug.sh drag:340,300,-120   # a real mouse drag on the card (negative i
 scripts/debug.sh swipe:up   # one hard trackpad swipe with its momentum (also swipe:down, swipe:left and swipe:right for the day, swipe:flick, wheel:up, wheel:down)
 scripts/debug.sh menu       # right-click, log and capture the menu, close it (also about, bug-url, windows, quit)
 scripts/debug.sh "menu:List Text Size"   # the same, with that item's submenu open
+scripts/debug.sh menu@300,230   # right-click that point instead: a story's own menu (Open post, Copy, Share…); it logs the Share services
 
 # Try updates from build/: DAILY_UPDATES=1 turns them on outside Applications,
 # DAILY_UPDATE_FEED_URL reads another appcast (Sparkle needs http(s), not file://),
