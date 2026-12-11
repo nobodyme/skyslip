@@ -233,7 +233,7 @@ struct PeekView: View {
 
             if let top = day.topStory ?? day.cards.first {
                 // At most 4 lines, then "…". The same room above the buttons at any length.
-                ItemRow(model: model, item: top.item, colour: top.section.mark, sizes: .peek)
+                ItemRow(model: model, item: top.item, colour: top.section.mark, panel: top.section.shades.first, sizes: .peek)
                     .lineLimit(4)
                     .padding(.bottom, 12)
             }
@@ -453,7 +453,7 @@ struct DailyList: View {
                         ForEach(section.items.indices.map { ((starts[section.heading] ?? 0) + $0, section.items[$0]) }, id: \.0) { card, item in
                             // 32pt between posts, and 45pt from a post to the
                             // next section's label, as on the blog
-                            ItemRow(model: model, item: item, colour: section.mark, isBeingRead: card == reading)
+                            ItemRow(model: model, item: item, colour: section.mark, panel: section.shades.first, isBeingRead: card == reading)
                                 .padding(.bottom, 32)
                                 .responsiveScrollTarget(card)
                         }
@@ -652,14 +652,16 @@ final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// One item in List: stories are bulleted paragraphs, while prompts use a
-/// contained Prompt Block (gist + @author lead as the bullet, full prompt inside
-/// a bordered surface with the Copy prompt pill inline on 1-line prompts and
-/// bottom-right on longer prompts).
+/// One item in List: stories are bulleted paragraphs; a prompt is its summary
+/// and @handle as the bullet, then the prompt, without quotes, on a panel of
+/// the section's dark colour with a small Copy icon at its end.
 struct ItemRow: View {
     @ObservedObject var model: NotchModel
     let item: Feed.Item
     let colour: String
+    /// The section's base shade, darkened as the blog does in dark mode, behind a
+    /// prompt: the colour of the section's first poster in Cards.
+    var panel: String? = nil
     var sizes: ItemSizes = .list
     /// Being read aloud: its bullet is a waveform in the section's colour.
     var isBeingRead = false
@@ -701,8 +703,7 @@ struct ItemRow: View {
     }
 
     private var promptBlock: some View {
-        let isInline = CardLayout.isInlineListPrompt(item)
-        return VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 bullet
                     .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + sizes.bulletLift }
@@ -714,36 +715,88 @@ struct ItemRow: View {
             .contentShape(Rectangle())
             .onTapGesture { model.open(item.url) }
 
-            Group {
-                if isInline {
-                    HStack(alignment: .center, spacing: 12) {
-                        promptCopyText
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        listCopyPill
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                } else {
-                    VStack(alignment: .leading, spacing: 10) {
-                        promptCopyText
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        HStack {
-                            Spacer(minLength: 8)
-                            listCopyPill
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                }
-            }
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.segmentBackground))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 1))
-            .padding(.leading, 16)
+            promptPanel
+                .padding(.leading, 16)
         }
     }
 
+    /// The prompt on a borderless panel in the section's dark colour, as the
+    /// prompt card sits on it, with a small Copy icon at its end: on the last
+    /// line, or beside "Show full prompt" when the prompt is folded.
+    private var promptPanel: some View {
+        // No quotes: the panel marks where the prompt starts and ends, as a
+        // code block does. (The card, with no box, keeps them.)
+        let prompt = item.title
+        let size = sizes.prompt, spacing = sizes.promptLineSpacing
+        // The panel's column, less its padding and the Copy icon's
+        let width = sizes.promptColumn.map { $0 - Self.panelLeading - Self.panelTrailing - Self.iconTarget - Self.iconGap }
+        let isLong = width.map { WrapWidths.lineCount(prompt, size: size, width: $0) > PromptType.maxLines } ?? false
+        let isOpen = model.openListPrompts.contains(item.title)
+        let text = Text(styled(prompt, font: Theme.body(size), code: .system(size: sizes.promptCode, design: .monospaced)))
+            .foregroundStyle(Theme.gist)
+            .lineSpacing(spacing)
+            .fixedSize(horizontal: false, vertical: true)
+        return VStack(alignment: .leading, spacing: 0) {
+            if isLong, let width {
+                Group {
+                    if isOpen {
+                        text
+                    } else {
+                        // Down to the last line shown's descenders, as on the card
+                        let lines = CGFloat(WrapWidths.linesShown(prompt, size: size, width: width, limit: PromptType.maxLines))
+                        text
+                            .frame(height: ceil(lines * WrapWidths.naturalLineHeight(size: size) + (lines - 0.5) * spacing), alignment: .top)
+                            .clipped()
+                            .mask(
+                                VStack(spacing: 0) {
+                                    Color.black
+                                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                        .frame(height: 40)
+                                }
+                            )
+                    }
+                }
+                .frame(width: width, alignment: .leading)
+                HStack(spacing: Self.iconGap) {
+                    Button { model.toggleListPrompt(item.title) } label: {
+                        Text(isOpen ? "Show less" : "Show full prompt")
+                            .font(Theme.body(13, .semibold))
+                            .foregroundStyle(Color(RGB(hex: colour).withLightness(0.82, chromaScale: 1.15)))
+                            .frame(height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isOpen ? "Fold the prompt" : "Show the whole prompt")
+                    Spacer(minLength: 0)
+                    listCopyIcon
+                }
+                .padding(.top, 4)
+                .padding(.bottom, -6)
+            } else {
+                HStack(alignment: .lastTextBaseline, spacing: Self.iconGap) {
+                    text
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    listCopyIcon
+                        // Centred on the lowercase letters of the last line
+                        .alignmentGuide(.lastTextBaseline) { d in d[VerticalAlignment.center] + size * 0.3 }
+                }
+            }
+        }
+        .padding(.leading, Self.panelLeading)
+        .padding(.trailing, Self.panelTrailing)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.dark(panel ?? colour)))
+    }
+
+    private static let panelLeading: CGFloat = 14
+    private static let panelTrailing: CGFloat = 7
+    private static let iconTarget: CGFloat = 30
+    private static let iconGap: CGFloat = 6
+
     private var promptGistHeader: AttributedString {
-        var text = styled(item.gist ?? "", font: Theme.body(sizes.promptGist, .medium), code: .system(size: sizes.promptCode, design: .monospaced))
+        // Semibold and tracked like a story's headline
+        var text = styled(item.gist ?? "", font: Theme.body(sizes.promptGist, .semibold), code: .system(size: sizes.promptCode, weight: .bold, design: .monospaced))
+        text.kern = -0.008 * sizes.promptGist
         text.foregroundColor = Theme.headline
         var source = AttributedString(text.characters.isEmpty ? "@\(item.handle)\u{00A0}↗" : "  @\(item.handle)\u{00A0}↗")
         source.font = Theme.body(sizes.source)
@@ -753,32 +806,20 @@ struct ItemRow: View {
         return text
     }
 
-    private var promptCopyText: some View {
-        Text(styled("“\(item.title)”",
-                    font: Theme.body(sizes.prompt, .regular),
-                    code: .system(size: sizes.promptCode, design: .monospaced)))
-            .foregroundStyle(Theme.gist)
-            .lineSpacing(sizes.promptLineSpacing)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var listCopyPill: some View {
+    /// A small Copy icon, muted like the @handle, that turns into a green tick
+    /// for 2 seconds. Its 30pt target hangs over the panel's padding, so it adds
+    /// no height to a one-line prompt.
+    private var listCopyIcon: some View {
         let copied = model.copiedPrompt == item.title
         return Button { model.copyPrompt(item.title) } label: {
-            HStack(spacing: 5) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: sizes.pillIcon, weight: .semibold))
-                Text(copied ? "Copied" : "Copy prompt")
-                    .font(Theme.body(sizes.pillText, .semibold))
-            }
-            .foregroundStyle(copied ? Theme.copiedGreen : Theme.headline)
-            .padding(.horizontal, 10)
-            .frame(height: sizes.pillHeight)
-            .background(Capsule().fill(copied ? Theme.copiedGreen.opacity(0.14) : Theme.segmentOn))
-            .overlay(Capsule().stroke(copied ? Theme.copiedGreen.opacity(0.45) : Theme.border, lineWidth: 1))
-            .contentShape(Capsule())
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: sizes.copyIcon, weight: copied ? .bold : .medium))
+                .foregroundStyle(copied ? Theme.copiedGreen : Theme.muted)
+                .frame(width: Self.iconTarget, height: Self.iconTarget)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.vertical, -7)
         .help(copied ? "Copied" : "Copy prompt")
         .accessibilityLabel(copied ? "Copied" : "Copy prompt")
     }
@@ -829,28 +870,30 @@ struct ItemSizes {
     let code: CGFloat
     /// How far the bullet's bottom edge sits above the first line's baseline
     let bulletLift: CGFloat
-    /// A prompt's lead-in line, the prompt in its box, and `code` in either
+    /// A prompt's lead-in line, the prompt on its panel, and `code` in either
     let promptGist: CGFloat
     let prompt: CGFloat
     let promptCode: CGFloat
     let promptLineSpacing: CGFloat
-    /// The Copy prompt pill
-    let pillHeight: CGFloat
-    let pillText: CGFloat
-    let pillIcon: CGFloat
+    /// The prompt panel's width, to fold a long prompt at 7 lines. Nil where the
+    /// prompt is never folded (the peek stops at 4 lines anyway).
+    let promptColumn: CGFloat?
+    /// The prompt's Copy icon
+    let copyIcon: CGFloat
 
     /// List: the blog's List, point for pixel. 16px text on 25.6px lines in the
     /// same 616-wide column, so a line holds about 75 characters as it does there;
-    /// 14px sources; prompts at 16 and 15px with a 30px Copy pill.
+    /// 14px sources; prompts at 16 and 15px, on a panel as wide as the text
+    /// column.
     static let list = ItemSizes(text: 16, lineSpacing: 6.5, source: 14, code: 14.5, bulletLift: 4,
                                 promptGist: 16, prompt: 15, promptCode: 14, promptLineSpacing: 5.5,
-                                pillHeight: 30, pillText: 13, pillIcon: 12)
+                                promptColumn: 616, copyIcon: 13)
 
     /// The peek: a glance of at most 4 lines in a narrower panel, so it stays a
     /// step smaller.
     static let peek = ItemSizes(text: 14, lineSpacing: 5, source: 12, code: 13, bulletLift: 3,
                                 promptGist: 13.5, prompt: 13.5, promptCode: 12.5, promptLineSpacing: 4.5,
-                                pillHeight: 26, pillText: 11.5, pillIcon: 10.5)
+                                promptColumn: nil, copyIcon: 11.5)
 }
 
 /// Text with `backticks` shown as code, the one formatting Daily allows.

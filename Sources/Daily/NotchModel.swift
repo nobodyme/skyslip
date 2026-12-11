@@ -62,6 +62,9 @@ final class NotchModel: ObservableObject {
     @Published private(set) var waitingStatus: WaitingStatus?
     /// The prompt just copied, for 2 seconds, so its button can say so.
     @Published private(set) var copiedPrompt: String?
+    /// Long prompts opened past their 7-line fold in List, by their text. Kept
+    /// here, not in the view, as the views are rebuilt after every change.
+    @Published private(set) var openListPrompts: Set<String> = []
     @Published var geometry: NotchGeometry = .preview
     /// Bumped to rebuild the views from scratch (see NotchController's occlusion handling).
     @Published var renderToken = 0
@@ -315,6 +318,12 @@ final class NotchModel: ObservableObject {
         guard state.isPromptSheetOpen else { return }
         state.closePromptSheet()
         DebugHooks.log("promptSheet open=false")
+    }
+
+    /// List's "Show full prompt" opens a long prompt in place; "Show less" folds it.
+    func toggleListPrompt(_ prompt: String) {
+        if openListPrompts.remove(prompt) == nil { openListPrompts.insert(prompt) }
+        DebugHooks.log("listPrompt open=\(openListPrompts.contains(prompt)) chars=\(prompt.count)")
     }
 
     /// Copies a prompt's exact text, without the quotes drawn round it or the

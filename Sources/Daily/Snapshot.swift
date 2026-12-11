@@ -93,8 +93,15 @@ enum Snapshot {
         } + prompts.map { name, feed, at, sheet, copied in
             ((name, NotchModel.Mode.expanded, ViewMode.cards, at.card, at.day, false, copied, false, WaitingStatus?.none, Placement.notch), feed, sheet)
         }
+            // List with the long prompt at the List's end, folded and opened
+            + ["3a4-list-prompt-long", "3a5-list-prompt-long-open"].map {
+                (($0, NotchModel.Mode.expanded, ViewMode.list, 0, long.at.day, false, false, true, WaitingStatus?.none, Placement.notch), long.feed, false)
+            }
         for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed, sheet) in all {
             let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement)
+            if name.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
+                model.toggleListPrompt(feed.days[long.at.day].cards[long.at.card].item.title)
+            }
             guard render(name, model: model, feed: feed, unread: unread, listEnd: listEnd, to: out) else { return 1 }
         }
 
