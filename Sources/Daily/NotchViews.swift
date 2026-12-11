@@ -889,7 +889,7 @@ struct ListItemFramesKey: PreferenceKey {
 }
 
 /// Right-click on an item: open it, copy it whole, (a prompt) copy just the
-/// prompt, or copy its link. The app's own menu follows.
+/// prompt, copy its link, or share it. The app's own menu follows.
 struct ItemMenu: View {
     @ObservedObject var model: NotchModel
     let item: Feed.Item
@@ -901,6 +901,31 @@ struct ItemMenu: View {
             Button("Copy prompt") { model.copyPrompt(item) }
         }
         Button("Copy link") { model.copyLink(item) }
+        Divider()
+        ShareMenu(text: item.copyText)
+    }
+}
+
+/// The Mac's own Share submenu (Messages, Mail, AirDrop, Notes…), as in
+/// Safari's and Finder's right-click menus. It shares what Copy copies, as one
+/// text with the link at its end, like the blog's Share on a phone. SwiftUI's
+/// ShareLink shows as a plain item in a menu, with no submenu, so the services
+/// are listed here. They're looked up only when the menu opens.
+struct ShareMenu: View {
+    let text: String
+
+    var body: some View {
+        Menu("Share") {
+            let services = NSSharingService.sharingServices(forItems: [text])
+            let _ = DebugHooks.log("share menu: \(services.map(\.title).joined(separator: " | "))")
+            ForEach(Array(services.enumerated()), id: \.offset) { _, service in
+                Button {
+                    service.perform(withItems: [text])
+                } label: {
+                    Label { Text(service.title) } icon: { Image(nsImage: service.image) }
+                }
+            }
+        }
     }
 }
 

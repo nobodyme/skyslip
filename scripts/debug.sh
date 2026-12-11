@@ -9,6 +9,7 @@
 #   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (a mouse drag; negative dy is up)
 #   scripts/debug.sh swipe:up|swipe:down|swipe:left|swipe:right|swipe:flick|wheel:up|wheel:down
 #   scripts/debug.sh menu|menu:<item>|about|bug-url   (menu:<item> opens that item's submenu too)
+#   scripts/debug.sh menu@<x>,<y>[:<item>]   (right-clicks that point, from the panel's top-left: a story's own menu)
 #   scripts/debug.sh check-updates|windows|quit
 set -eu
 swift - "$1" <<'SWIFT'
