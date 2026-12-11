@@ -400,13 +400,21 @@ final class NotchModel: ObservableObject {
     }
 
     /// Starts dragging `card` out of the notch, from the mouse drag being
-    /// handled now. Only from the pulled-down day, which stays open until the
+    /// handled now, carrying `text`: by default what the card's Copy icon
+    /// copies here. Only from the pulled-down day, which stays open until the
     /// drag ends: nothing collapses it meanwhile, as no click lands outside.
     /// Returns false if no drag started.
-    @discardableResult func beginDragOut(_ card: Card, from view: String) -> Bool {
+    @discardableResult func beginDragOut(_ card: Card, text: String? = nil, from view: String) -> Bool {
+        // Already on its way out, from the row under this Copy icon: carry what the icon copies.
+        if let dragOut, let text, draggedItem == card.item {
+            dragOut.replaceText(text)
+            return true
+        }
         guard mode == .expanded, dragOut == nil else { return false }
-        guard let source = DragOut.begin(card, text: card.item.copyIconText(in: viewMode), ended: { [weak self] operation in self?.endDragOut(operation) }) else { return false }
+        let text = text ?? card.item.copyIconText(in: viewMode)
+        guard let source = DragOut.begin(card, text: text, ended: { [weak self] operation in self?.endDragOut(operation) }) else { return false }
         dragOut = source
+        dragOutCount += 1
         draggedItem = card.item
         DebugHooks.log("drag-out began: card \(card.id + 1) (\(card.item.kind)) from \(view)")
         return true
@@ -419,6 +427,9 @@ final class NotchModel: ObservableObject {
     }
 
     var isDraggingOut: Bool { dragOut != nil }
+    /// Drags out started so far, so a press can tell that one started during it
+    /// (from a Copy icon inside it), even after the drag has ended.
+    private(set) var dragOutCount = 0
 
     /// The pointer moved over the List, or the List scrolled under it: `point`
     /// in the List's own coordinates, nil once it's off the List.

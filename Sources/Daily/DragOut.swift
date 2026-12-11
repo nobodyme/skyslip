@@ -13,9 +13,12 @@ import SwiftUI
 final class DragOut: NSObject, NSDraggingSource {
     private let card: Card
     private let ended: (NSDragOperation) -> Void
+    private weak var session: NSDraggingSession?
+    private var text: String
 
-    private init(card: Card, ended: @escaping (NSDragOperation) -> Void) {
+    private init(card: Card, text: String, ended: @escaping (NSDragOperation) -> Void) {
         self.card = card
+        self.text = text
         self.ended = ended
     }
 
@@ -25,7 +28,7 @@ final class DragOut: NSObject, NSDraggingSource {
     static func begin(_ card: Card, text: String, ended: @escaping (NSDragOperation) -> Void) -> DragOut? {
         guard let event = NSApp.currentEvent, event.type == .leftMouseDragged,
               let window = event.window, let view = window.contentView else { return nil }
-        let source = DragOut(card: card, ended: ended)
+        let source = DragOut(card: card, text: text, ended: ended)
         let item = NSDraggingItem(pasteboardWriter: pasteboardItem(text))
         let image = DragChip.image(for: card, scale: window.backingScaleFactor)
         // The chip hangs under the pointer from near its top-left corner, as a
@@ -39,7 +42,18 @@ final class DragOut: NSObject, NSDraggingSource {
         // does. With Reduce Motion it just goes.
         session.animatesToStartingPositionsOnCancelOrFail = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         session.draggingFormation = .none
+        source.session = session
         return source
+    }
+
+    /// Drops `text` instead. A List prompt's row and its panel's Copy icon both
+    /// start a drag on the same mouse event, in no set order; the icon's text,
+    /// just the prompt, wins either way.
+    func replaceText(_ text: String) {
+        guard text != self.text, let pasteboard = session?.draggingPasteboard else { return }
+        self.text = text
+        pasteboard.clearContents()
+        pasteboard.writeObjects([Self.pasteboardItem(text)])
     }
 
     /// Plain text only, as Copy puts it on the clipboard, so a drop and a paste

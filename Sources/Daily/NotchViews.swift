@@ -701,9 +701,10 @@ struct ItemRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .dragsOut(item, text: item.copyText, model: model, from: "list copy icon")
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
-        .help(copied ? "Copied" : "Copy")
+        .help(copied ? "Copied" : "Copy, or drag it out")
         .accessibilityHidden(true)
     }
 
@@ -799,7 +800,8 @@ struct ItemRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(copied ? "Copied" : "Copy prompt")
+        .dragsOut(item, text: item.promptText, model: model, from: "list prompt copy icon")
+        .help(copied ? "Copied" : "Copy prompt, or drag it out")
         .accessibilityLabel(copied ? "Copied" : "Copy prompt")
     }
 
@@ -1201,6 +1203,9 @@ struct Poster: View {
     @State private var intent: DragIntent = .press
     @State private var dragToken = 0
     @State private var promptFrame: CGRect = .zero
+    /// `model.dragOutCount` when the press began: if it has moved by the time
+    /// the press ends, the press was a drag out from the Copy icon, not a click.
+    @State private var dragOutsAtPress = 0
     @GestureState private var isGestureActive = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1554,9 +1559,10 @@ struct Poster: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .dragsOut(card.item, text: card.item.copyIconText(in: .cards), model: model, from: "cards copy icon")
         .padding(.vertical, -7)
         .padding(.trailing, -7)
-        .help(copied ? "Copied" : label)
+        .help(copied ? "Copied" : "\(label), or drag it out")
         .accessibilityLabel(copied ? "Copied" : label)
     }
 
@@ -1579,6 +1585,7 @@ struct Poster: View {
                 if case .idle = drag {
                     dragToken += 1
                     intent = .press
+                    dragOutsAtPress = model.dragOutCount
                 }
                 guard intent != .dragOut else { return }
                 intent = DragIntent.of(dx: value.translation.width, dy: dy,
@@ -1605,9 +1612,11 @@ struct Poster: View {
                 drag = .dragging(canMove ? dy : dy / 4)
             }
             .onEnded { value in
-                // Taken out of the notch: the drop or cancel is the drag session's.
-                if intent == .dragOut || model.isDraggingOut {
+                // Taken out of the notch, by the poster or its Copy icon: the
+                // drop or cancel is the drag session's, and it isn't a click.
+                if intent == .dragOut || model.isDraggingOut || model.dragOutCount != dragOutsAtPress {
                     intent = .press
+                    drag = .idle
                     return
                 }
                 guard case .dragging(let offset) = drag else {
@@ -1694,5 +1703,22 @@ struct WrappingRow: Layout {
             lines.append(line)
         }
         return lines
+    }
+}
+
+extension View {
+    /// A Copy icon that is also a handle: dragged past a few points, in any
+    /// direction, it takes `item` out of the notch carrying `text`, what a
+    /// click on it copies. A click still copies. It takes priority over the
+    /// card's own drag, so a drag from the icon never pages.
+    func dragsOut(_ item: Feed.Item, text: String, model: NotchModel, from view: String) -> some View {
+        highPriorityGesture(
+            DragGesture(minimumDistance: DragIntent.slop)
+                .onChanged { _ in
+                    guard model.draggedItem == nil || model.draggedItem == item,
+                          let card = model.cards.first(where: { $0.item == item }) else { return }
+                    model.beginDragOut(card, text: text, from: view)
+                }
+        )
     }
 }
