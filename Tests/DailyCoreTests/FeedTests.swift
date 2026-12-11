@@ -212,4 +212,19 @@ final class FeedTests: XCTestCase {
             XCTAssertEqual(error as? Feed.DecodeError, .empty)
         }
     }
+
+    func testCopyingAStoryGivesItsWordsWhoPostedItAndTheLink() throws {
+        let item = Feed.Item(kind: "story", title: "Agents run `git bisect`.", gist: "They find the change that broke it.",
+                             handle: "someone", url: URL(string: "https://x.com/someone/status/1")!, extras: [])
+        XCTAssertEqual(item.copyText, "Agents run git bisect. They find the change that broke it. (@someone)\nhttps://x.com/someone/status/1")
+    }
+
+    func testCopyingAPromptPostGivesItsSummaryThePromptAndTheLinkButCopyPromptJustThePrompt() throws {
+        var item = Feed.Item(kind: "prompt", title: "Run `ls` and say what's here.", gist: "A one-liner for a new repo.",
+                             handle: "someone", url: URL(string: "https://x.com/someone/status/2")!, extras: [])
+        XCTAssertEqual(item.promptText, "Run ls and say what's here.")
+        XCTAssertEqual(item.copyText, "A one-liner for a new repo. (@someone)\n\nRun ls and say what's here.\n\nhttps://x.com/someone/status/2")
+        item.gist = nil
+        XCTAssertEqual(item.copyText, "@someone\n\nRun ls and say what's here.\n\nhttps://x.com/someone/status/2")
+    }
 }

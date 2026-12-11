@@ -10,14 +10,16 @@ import DailyCore
 ///   open build/*.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR="$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/shots"
 ///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture | refresh
 ///   scripts/debug.sh clock:<ISO 8601>   (pretend it's this time and re-evaluate the 9:00 AM release gate)
-///   scripts/debug.sh key:up | key:down | key:left | key:right | key:t | key:esc
+///   scripts/debug.sh key:up | key:down | key:left | key:right | key:t | key:esc | key:cmd-plus | key:cmd-minus
+///   scripts/debug.sh text:large | text:medium | text:small   (the menu's List Text Size)
 ///   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 ///   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (press, move dy points down (negative is up) over ms, release)
 ///   scripts/debug.sh swipe:up | swipe:down | swipe:left | swipe:right | swipe:flick | wheel:up | wheel:down
-///   scripts/debug.sh menu | about | bug-url
+///   scripts/debug.sh menu | menu:<item> | about | bug-url
 ///
 /// `menu` right-clicks the middle of the panel, captures the menu that opens
-/// and closes it again. `about` opens the About window and captures it.
+/// and closes it again. `menu:<item>` types the item's name, as a person can
+/// in any menu, presses → to open its submenu, and captures both together. `about` opens the About window and captures it.
 /// `bug-url` logs the link *Report a bug…* would open, without opening it.
 ///
 ///   scripts/debug.sh check-updates | windows | quit
@@ -87,9 +89,20 @@ final class DebugHooks {
                 self?.capture("\(mode)-\(view)-day\(day)-card\(card)\(sheet ? "-sheet" : "")")
             }
             .store(in: &cancellables)
-        model.$copiedPrompt
+        model.$textSize
             .dropFirst()
-            .sink { prompt in Self.log("copied \(prompt.map { "\"\($0)\"" } ?? "cleared")") }
+            .removeDuplicates()
+            .debounce(for: .milliseconds(700), scheduler: RunLoop.main)
+            .sink { [weak self] size in self?.capture("text-\(size.rawValue)") }
+            .store(in: &cancellables)
+        model.$copied
+            .dropFirst()
+            .sink { copied in Self.log("copied \(copied.map { "\($0.what) \"\($0.title)\"" } ?? "cleared")") }
+            .store(in: &cancellables)
+        model.$hoveredItem
+            .dropFirst()
+            .removeDuplicates()
+            .sink { title in Self.log("hoveredItem \(title.map { "\"\($0.prefix(40))\"" } ?? "none")") }
             .store(in: &cancellables)
     }
 
@@ -110,10 +123,13 @@ final class DebugHooks {
         case "menubar": model.setPlacement(.menuBar)
         case "notch": model.setPlacement(.notch)
         case "swap-arrows": model.cardArrowKeys = model.cardArrowKeys.swapped
+        case let size where size.hasPrefix("text:"):
+            if let value = TextSize(rawValue: String(size.dropFirst(5))) { model.textSize = value } else { Self.log("unknown text size \(size)") }
         case "capture": capture("manual")
         case "refresh": Task { await model.refresh() }
         case let clock where clock.hasPrefix("clock:"): setClock(String(clock.dropFirst(6)))
         case "menu": openAndCaptureMenu()
+        case let menu where menu.hasPrefix("menu:"): openAndCaptureMenu(submenu: String(menu.dropFirst(5)))
         case "about": showAndCaptureAbout()
         case "check-updates": checkForUpdatesAndCapture()
         case "windows": captureOtherWindows()
@@ -131,6 +147,7 @@ final class DebugHooks {
     private static let keyCodes: [String: (UInt16, String)] = [
         "up": (126, "\u{F700}"), "down": (125, "\u{F701}"), "left": (123, "\u{F702}"), "right": (124, "\u{F703}"),
         "w": (13, "w"), "s": (1, "s"), "j": (38, "j"), "k": (40, "k"), "t": (17, "t"), "esc": (53, "\u{1B}"),
+        "cmd-plus": (24, "="), "cmd-minus": (27, "-"),
     ]
 
     /// Pretends it's this time (ISO 8601, e.g. 2026-12-01T07:30:00+05:30) and
@@ -144,7 +161,8 @@ final class DebugHooks {
 
     private func press(_ name: String) {
         guard let (code, characters) = Self.keyCodes[name],
-              let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+              let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: name.hasPrefix("cmd-") ? .command : [],
+                                           timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: panel.windowNumber, context: nil, characters: characters,
                                            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
         else { return Self.log("unknown key \(name)") }
@@ -237,7 +255,7 @@ final class DebugHooks {
     /// A right-click in the middle of the panel. The menu runs its own event
     /// loop until it closes, so the capture and the close are set up first,
     /// on the menu's own start notification.
-    private func openAndCaptureMenu() {
+    private func openAndCaptureMenu(submenu: String? = nil) {
         // Menus open on the main thread, and a nil queue calls back right there.
         menuObserver = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] note in
             MainActor.assumeIsolated {
@@ -246,11 +264,28 @@ final class DebugHooks {
                 self.menuObserver = nil
                 Self.log("menu \(menu.items.map { $0.isSeparatorItem ? "---" : $0.title }.joined(separator: " | "))")
                 self.openMenu = menu
+                if let submenu {
+                    // Type-select the item, then → opens its submenu.
+                    let keys = submenu.map { (UInt16(0), String($0).lowercased()) } + [(UInt16(124), "\u{F703}")]
+                    for (index, (code, characters)) in keys.enumerated() {
+                        let timer = Timer(timeInterval: 0.3 + 0.08 * Double(index), repeats: false) { [panel = self.panel] _ in
+                            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                            windowNumber: panel.windowNumber, context: nil, characters: characters,
+                                                            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) {
+                                NSApp.postEvent(event, atStart: false)
+                            }
+                        }
+                        RunLoop.main.add(timer, forMode: .common)
+                    }
+                }
                 // .common, so it fires inside the menu's own event loop.
-                let timer = Timer(timeInterval: 0.6, repeats: false) { [weak self] _ in
+                let timer = Timer(timeInterval: submenu == nil ? 0.6 : 0.6 + 0.08 * Double(submenu!.count + 1) + 0.6, repeats: false) { [weak self] _ in
                     MainActor.assumeIsolated {
                         let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
-                        if let number = Self.ownWindows().first(where: { $0.layer == level })?.number {
+                        let menus = Self.ownWindows().filter { $0.layer == level }.map(\.number)
+                        if menus.count > 1 {
+                            self?.captureTogether("menu-\(submenu ?? "")", windows: menus)
+                        } else if let number = menus.first {
                             self?.capture("menu", window: number)
                         }
                         self?.openMenu?.cancelTracking()
@@ -323,6 +358,26 @@ final class DebugHooks {
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
         return unsafeBitCast(symbol, to: CreateImage.self)
     }()
+
+    /// `CGWindowListCreateImageFromArray`, looked up like `createImage`.
+    private typealias CreateImageFromArray = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+    private static let createImageFromArray: CreateImageFromArray? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray") else { return nil }
+        return unsafeBitCast(symbol, to: CreateImageFromArray.self)
+    }()
+
+    /// Several of this app's windows in one image, as they sit on screen: a
+    /// menu with its submenu open.
+    private func captureTogether(_ name: String, windows: [Int]) {
+        guard let captureDir, let createImageFromArray = Self.createImageFromArray else { return }
+        var ids = windows.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+        guard let array = CFArrayCreate(nil, &ids, ids.count, nil),
+              let image = createImageFromArray(.null, array, 1 | 8)?.takeRetainedValue() else { return Self.log("couldn't capture \(name)") }
+        counter += 1
+        let file = captureDir.appendingPathComponent(String(format: "%02d-%@.png", counter, name))
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
+        Self.log("captured \(file.lastPathComponent) windows=\(windows.count)")
+    }
 
     private func capture(_ name: String, window: Int? = nil) {
         guard let captureDir, let createImage = Self.createImage else { return }
