@@ -227,4 +227,16 @@ final class FeedTests: XCTestCase {
         item.gist = nil
         XCTAssertEqual(item.copyText, "@someone\n\nRun ls and say what's here.\n\nhttps://x.com/someone/status/2")
     }
+
+    /// What a Copy icon copies is also what ⌘C copies and what a drag drops.
+    func testCopyIconCopiesThePromptOnAPromptCardAndTheWholePostEverywhereElse() throws {
+        let story = Feed.Item(kind: "story", title: "Agents run `git bisect`.", gist: "They find the change that broke it.",
+                              handle: "someone", url: URL(string: "https://x.com/someone/status/1")!, extras: [])
+        let prompt = Feed.Item(kind: "prompt", title: "Run `ls` and say what's here.", gist: "A one-liner for a new repo.",
+                               handle: "someone", url: URL(string: "https://x.com/someone/status/2")!, extras: [])
+        XCTAssertEqual(story.copyIconText(in: .cards), story.copyText)
+        XCTAssertEqual(story.copyIconText(in: .list), story.copyText)
+        XCTAssertEqual(prompt.copyIconText(in: .cards), "Run ls and say what's here.")
+        XCTAssertEqual(prompt.copyIconText(in: .list), prompt.copyText)
+    }
 }

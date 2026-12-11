@@ -76,6 +76,9 @@ final class NotchModel: ObservableObject {
     /// Long prompts opened past their 7-line fold in List, by their text. Kept
     /// here, not in the view, as the views are rebuilt after every change.
     @Published private(set) var openListPrompts: Set<String> = []
+    /// The story or prompt being dragged out of the notch, which stays where it
+    /// is, dimmed, until the drag ends.
+    @Published private(set) var draggedItem: Feed.Item?
     @Published var geometry: NotchGeometry = .preview
     /// Bumped to rebuild the views from scratch (see NotchController's occlusion handling).
     @Published var renderToken = 0
@@ -113,6 +116,7 @@ final class NotchModel: ObservableObject {
     private var midnightTimer: Task<Void, Never>?
     private var copiedTimer: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
+    private var dragOut: DragOut?
 
     init(preferences: Preferences, client: FeedClient?) {
         self.preferences = preferences
@@ -395,6 +399,38 @@ final class NotchModel: ObservableObject {
         }
     }
 
+    /// Starts dragging `card` out of the notch, from the mouse drag being
+    /// handled now, carrying `text`: by default what the card's Copy icon
+    /// copies here. Only from the pulled-down day, which stays open until the
+    /// drag ends: nothing collapses it meanwhile, as no click lands outside.
+    /// Returns false if no drag started.
+    @discardableResult func beginDragOut(_ card: Card, text: String? = nil, from view: String) -> Bool {
+        // Already on its way out, from the row under this Copy icon: carry what the icon copies.
+        if let dragOut, let text, draggedItem == card.item {
+            dragOut.replaceText(text)
+            return true
+        }
+        guard mode == .expanded, dragOut == nil else { return false }
+        let text = text ?? card.item.copyIconText(in: viewMode)
+        guard let source = DragOut.begin(card, text: text, ended: { [weak self] operation in self?.endDragOut(operation) }) else { return false }
+        dragOut = source
+        dragOutCount += 1
+        draggedItem = card.item
+        DebugHooks.log("drag-out began: card \(card.id + 1) (\(card.item.kind)) from \(view)")
+        return true
+    }
+
+    private func endDragOut(_ operation: NSDragOperation) {
+        DebugHooks.log("drag-out ended: \(operation.isEmpty ? "cancelled" : "dropped") (mode=\(mode))")
+        dragOut = nil
+        draggedItem = nil
+    }
+
+    var isDraggingOut: Bool { dragOut != nil }
+    /// Drags out started so far, so a press can tell that one started during it
+    /// (from a Copy icon inside it), even after the drag has ended.
+    private(set) var dragOutCount = 0
+
     /// The pointer moved over the List, or the List scrolled under it: `point`
     /// in the List's own coordinates, nil once it's off the List.
     func pointerMovedInList(_ point: CGPoint?) {
@@ -554,6 +590,7 @@ final class NotchModel: ObservableObject {
         promptSheetOpen: Bool = false,
         waitingStatus: WaitingStatus? = nil,
         placement: Placement = .notch,
+        draggedCard: Int? = nil,
         textSize: TextSize = .default
     ) -> NotchModel {
         let defaults = UserDefaults(suiteName: "daily-preview")!
@@ -571,6 +608,9 @@ final class NotchModel: ObservableObject {
             // Cards: the card shown. List: the first prompt.
             let card = viewMode == .cards && model.cards.indices.contains(cardIndex) ? model.cards[cardIndex] : model.cards.first { $0.item.isPrompt }
             model.copied = card.map { Copied(title: $0.item.title, what: .prompt) }
+        }
+        if let draggedCard, model.cards.indices.contains(draggedCard) {
+            model.draggedItem = model.cards[draggedCard].item
         }
         return model
     }

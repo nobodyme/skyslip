@@ -606,6 +606,22 @@ struct ItemRow: View {
             }
             NotchMenu(model: model)
         }
+        // Dragged out, it stays where it is, faded, as Finder leaves an icon.
+        .opacity(model.draggedItem == item ? DragOutLook.sourceOpacity : 1)
+        .animation(.easeOut(duration: 0.15), value: model.draggedItem == item)
+        .simultaneousGesture(dragOut)
+    }
+
+    /// Past a few points of movement, in any direction, the row leaves the
+    /// notch as a drag (List doesn't page with the mouse). A click still opens
+    /// the story: the drag never starts without movement. Once the drag starts,
+    /// the mouse-up goes to it, not to the row, so it doesn't open anything.
+    private var dragOut: some Gesture {
+        DragGesture(minimumDistance: DragIntent.slop)
+            .onChanged { _ in
+                guard model.draggedItem == nil, let card = model.cards.first(where: { $0.item == item }) else { return }
+                model.beginDragOut(card, from: "list")
+            }
     }
 
     private var storyRow: some View {
@@ -685,9 +701,10 @@ struct ItemRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .dragsOut(item, text: item.copyText, model: model, from: "list copy icon")
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
-        .help(copied ? "Copied" : "Copy")
+        .help(copied ? "Copied" : "Copy, or drag it out")
         .accessibilityHidden(true)
     }
 
@@ -783,7 +800,8 @@ struct ItemRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(copied ? "Copied" : "Copy prompt")
+        .dragsOut(item, text: item.promptText, model: model, from: "list prompt copy icon")
+        .help(copied ? "Copied" : "Copy prompt, or drag it out")
         .accessibilityLabel(copied ? "Copied" : "Copy prompt")
     }
 
@@ -1206,8 +1224,13 @@ struct Poster: View {
     }
 
     @State private var drag: DragState = .idle
+    /// What this press has turned out to be: a click, paging, or a drag out.
+    @State private var intent: DragIntent = .press
     @State private var dragToken = 0
     @State private var promptFrame: CGRect = .zero
+    /// `model.dragOutCount` when the press began: if it has moved by the time
+    /// the press ends, the press was a drag out from the Copy icon, not a click.
+    @State private var dragOutsAtPress = 0
     @GestureState private var isGestureActive = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1262,6 +1285,8 @@ struct Poster: View {
         .coordinateSpace(name: "poster")
         .onPreferenceChange(PromptFrameKey.self) { promptFrame = $0 }
         .offset(y: drag.offset)
+        .opacity(model.draggedItem == card.item ? DragOutLook.sourceOpacity : 1)
+        .animation(.easeOut(duration: 0.15), value: model.draggedItem == card.item)
         // With the sheet up, only its own buttons and scrolling take input: no
         // click through to the post, no dragging the card from under it.
         .gesture(pressOrDrag, including: model.isPromptSheetOpen ? .subviews : .all)
@@ -1559,9 +1584,10 @@ struct Poster: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .dragsOut(card.item, text: card.item.copyIconText(in: .cards), model: model, from: "cards copy icon")
         .padding(.vertical, -7)
         .padding(.trailing, -7)
-        .help(copied ? "Copied" : label)
+        .help(copied ? "Copied" : "\(label), or drag it out")
         .accessibilityLabel(copied ? "Copied" : label)
     }
 
@@ -1569,27 +1595,55 @@ struct Poster: View {
     /// blog: up for the next card, down for the one before. Let go past a sixth
     /// of the poster, or flick it, and it moves one card; short of that it
     /// springs back. Trackpad swipes are scroll events, handled by NotchController.
-    /// The poster's own links and Copy button are buttons, which take their
-    /// clicks first.
+    /// A drag sideways, or one that carries the poster past the panel's edge,
+    /// takes the card out of the notch instead (`DragIntent`): into Notes, Mail,
+    /// Slack or Finder. The poster's own links and Copy button are buttons,
+    /// which take their clicks first.
     private var pressOrDrag: some Gesture {
         DragGesture(minimumDistance: 0)
             .updating($isGestureActive) { _, active, _ in active = true }
             .onChanged { value in
+                // Out of the notch already: the drag session has the mouse now,
+                // and the poster stays at rest whatever SwiftUI still reports.
+                guard !model.isDraggingOut else { return }
                 let dy = value.translation.height
                 if case .idle = drag {
                     dragToken += 1
+                    intent = .press
+                    dragOutsAtPress = model.dragOutCount
                 }
-                if case .dragging = drag {
-                    // Already dragging: keep following the pointer.
-                } else if abs(dy) < 6, abs(value.translation.width) < 6 {
+                guard intent != .dragOut else { return }
+                intent = DragIntent.of(dx: value.translation.width, dy: dy,
+                                       isOutsidePanel: !model.isPointerOverPanel(),
+                                       pages: true, current: intent)
+                switch intent {
+                case .press:
                     drag = .pressing
                     return
+                case .dragOut:
+                    // Sideways, or carried down past the panel's edge: the card
+                    // leaves as a drag, and the poster settles back where it was.
+                    if model.beginDragOut(card, from: "cards") {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 1)) { drag = .idle }
+                    } else {
+                        intent = .page
+                    }
+                    return
+                case .page:
+                    break
                 }
                 // Past the first or last card there's nowhere to go: it gives a little, then stops.
                 let canMove = dy < 0 ? model.cardIndex < model.cards.count - 1 : model.cardIndex > 0
                 drag = .dragging(canMove ? dy : dy / 4)
             }
             .onEnded { value in
+                // Taken out of the notch, by the poster or its Copy icon: the
+                // drop or cancel is the drag session's, and it isn't a click.
+                if intent == .dragOut || model.isDraggingOut || model.dragOutCount != dragOutsAtPress {
+                    intent = .press
+                    drag = .idle
+                    return
+                }
                 guard case .dragging(let offset) = drag else {
                     drag = .idle
                     // A click on the prompt reads it rather than leaving for X.
@@ -1610,6 +1664,12 @@ struct Poster: View {
                 }
             }
     }
+}
+
+/// How a story or prompt looks while it's being dragged out of the notch.
+enum DragOutLook {
+    /// The item left behind, faded, so it's clear which one is on its way out.
+    static let sourceOpacity = 0.45
 }
 
 private struct PromptFrameKey: PreferenceKey {
@@ -1668,5 +1728,22 @@ struct WrappingRow: Layout {
             lines.append(line)
         }
         return lines
+    }
+}
+
+extension View {
+    /// A Copy icon that is also a handle: dragged past a few points, in any
+    /// direction, it takes `item` out of the notch carrying `text`, what a
+    /// click on it copies. A click still copies. It takes priority over the
+    /// card's own drag, so a drag from the icon never pages.
+    func dragsOut(_ item: Feed.Item, text: String, model: NotchModel, from view: String) -> some View {
+        highPriorityGesture(
+            DragGesture(minimumDistance: DragIntent.slop)
+                .onChanged { _ in
+                    guard model.draggedItem == nil || model.draggedItem == item,
+                          let card = model.cards.first(where: { $0.item == item }) else { return }
+                    model.beginDragOut(card, text: text, from: view)
+                }
+        )
     }
 }

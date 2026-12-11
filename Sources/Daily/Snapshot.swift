@@ -152,19 +152,49 @@ enum Snapshot {
             .environment(\.isSnapshot, true)
             .environment(\.snapshotListEnd, listEnd)
 
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 2
-            renderer.isOpaque = true
-            guard let image = renderer.cgImage else {
-                print("Couldn't render \(name)")
-                return 1
+            guard write(view, name: name, to: out) else { return 1 }
+        }
+
+        // Dragging a story out: the one left behind in the notch, faded, and the
+        // label that hangs under the pointer, drawn where the pointer might be
+        // on its way to another app below the notch.
+        let story = today.firstIndex { !$0.item.isPrompt } ?? 0
+        let drags: [(String, ViewMode, Int)] = [
+            ("6a-cards-drag-out", .cards, story),
+            ("6b-list-drag-out", .list, story),
+            ("6c-cards-drag-out-prompt", .cards, last),
+        ]
+        for (name, viewMode, index) in drags {
+            let model = NotchModel.preview(feed: feed, mode: .expanded, viewMode: viewMode, cardIndex: index, unread: false, draggedCard: index)
+            let size = NotchLayout.size(for: .expanded, model: model)
+            let view = ZStack(alignment: .top) {
+                Color(hex: "#3E5F91")
+                Color(hex: "#22344F").frame(height: model.geometry.notchHeight)
+                NotchRootView(model: model)
+                DragChip(card: model.cards[index])
+                    .offset(x: 150, y: size.height + 8)
             }
-            let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-            let file = out.appendingPathComponent("\(name).png")
-            try? png?.write(to: file)
-            print(file.path)
+            .frame(width: 760, height: size.height + 150)
+            .environment(\.colorScheme, .dark)
+            .environment(\.isSnapshot, true)
+            guard write(view, name: name, to: out) else { return 1 }
         }
         return 0
+    }
+
+    private static func write(_ view: some View, name: String, to out: URL) -> Bool {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        renderer.isOpaque = true
+        guard let image = renderer.cgImage else {
+            print("Couldn't render \(name)")
+            return false
+        }
+        let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        let file = out.appendingPathComponent("\(name).png")
+        try? png?.write(to: file)
+        print(file.path)
+        return true
     }
 
     /// The story (or prompt) card whose "@handle · link ↗ · link ↗" row is
