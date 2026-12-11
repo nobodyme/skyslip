@@ -405,7 +405,7 @@ final class NotchModel: ObservableObject {
     /// Returns false if no drag started.
     @discardableResult func beginDragOut(_ card: Card, from view: String) -> Bool {
         guard mode == .expanded, dragOut == nil else { return false }
-        guard let source = DragOut.begin(card, ended: { [weak self] operation in self?.endDragOut(operation) }) else { return false }
+        guard let source = DragOut.begin(card, text: card.item.copyIconText(in: viewMode), ended: { [weak self] operation in self?.endDragOut(operation) }) else { return false }
         dragOut = source
         draggedItem = card.item
         DebugHooks.log("drag-out began: card \(card.id + 1) (\(card.item.kind)) from \(view)")

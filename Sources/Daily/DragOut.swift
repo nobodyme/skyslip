@@ -3,8 +3,8 @@ import DailyCore
 import SwiftUI
 
 /// Takes a story or prompt out of the notch as an ordinary macOS drag, so it
-/// drops into any app: a link in Notes, Mail and Slack, a `.webloc` in Finder,
-/// "Headline — link" in a plain-text editor (see `DragPayload`).
+/// drops into any app as the text its Copy icon copies
+/// (`Feed.Item.copyIconText`): the same text in every app, as if it were pasted.
 ///
 /// It's the session's source, kept by the model for as long as the drag lasts,
 /// so rebuilding the views (`renderToken`) or moving to another card mid-drag
@@ -19,14 +19,14 @@ final class DragOut: NSObject, NSDraggingSource {
         self.ended = ended
     }
 
-    /// Starts dragging `card` from the mouse-dragged event being handled now.
-    /// Returns nil if there's no such event (a gesture replayed in a snapshot,
+    /// Starts dragging `card`, carrying `text`, from the mouse-dragged event
+    /// being handled now. Returns nil if there's no such event (a gesture replayed in a snapshot,
     /// say), so the caller carries on as if it hadn't asked.
-    static func begin(_ card: Card, ended: @escaping (NSDragOperation) -> Void) -> DragOut? {
+    static func begin(_ card: Card, text: String, ended: @escaping (NSDragOperation) -> Void) -> DragOut? {
         guard let event = NSApp.currentEvent, event.type == .leftMouseDragged,
               let window = event.window, let view = window.contentView else { return nil }
         let source = DragOut(card: card, ended: ended)
-        let item = NSDraggingItem(pasteboardWriter: pasteboardItem(DragPayload(card.item)))
+        let item = NSDraggingItem(pasteboardWriter: pasteboardItem(text))
         let image = DragChip.image(for: card, scale: window.backingScaleFactor)
         // The chip hangs under the pointer from near its top-left corner, as a
         // link dragged out of Safari does, so the text being dropped stays in view.
@@ -42,20 +42,11 @@ final class DragOut: NSObject, NSDraggingSource {
         return source
     }
 
-    /// One item in several forms; each app takes the best it reads.
-    private static func pasteboardItem(_ payload: DragPayload) -> NSPasteboardItem {
+    /// Plain text only, as Copy puts it on the clipboard, so a drop and a paste
+    /// land the same.
+    private static func pasteboardItem(_ text: String) -> NSPasteboardItem {
         let item = NSPasteboardItem()
-        if let url = payload.url {
-            // Finder: a .webloc named after the headline. Safari and WebKit apps
-            // read the title from the list form.
-            item.setString(url.absoluteString, forType: .URL)
-            item.setString(payload.linkName, forType: NSPasteboard.PasteboardType("public.url-name"))
-            item.setPropertyList([[url.absoluteString], [payload.linkName]], forType: NSPasteboard.PasteboardType("WebURLsWithTitlesPboardType"))
-        }
-        if let html = payload.html {
-            item.setString(html, forType: .html)
-        }
-        item.setString(payload.plainText, forType: .string)
+        item.setString(text, forType: .string)
         return item
     }
 
@@ -91,7 +82,7 @@ struct DragChip: View {
     }
 
     private var title: String {
-        let text = DragPayload(card.item).title
+        let text = card.item.title.replacingOccurrences(of: "`", with: "")
         return card.item.isPrompt ? "“\(text)”" : text
     }
 

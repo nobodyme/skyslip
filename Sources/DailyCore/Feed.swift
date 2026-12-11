@@ -128,6 +128,14 @@ public struct Feed: Codable, Equatable, Sendable {
             let words = [title, gist].compactMap { $0 }.map(plain).joined(separator: " ")
             return "\(words) (@\(handle))\n\(url.absoluteString)"
         }
+
+        /// What the item's Copy icon copies in `viewMode`, which is also what
+        /// ⌘C copies and what drops when it's dragged out of the notch. A prompt
+        /// card's icon copies the prompt, the one thing worth taking from it;
+        /// every other icon copies the whole post (`copyText`).
+        public func copyIconText(in viewMode: ViewMode) -> String {
+            viewMode == .cards && isPrompt ? promptText : copyText
+        }
     }
 
     public struct Link: Codable, Equatable, Sendable {
