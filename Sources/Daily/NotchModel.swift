@@ -43,7 +43,8 @@ final class NotchModel: ObservableObject {
             DebugHooks.log("cardArrowKeys \(cardArrowKeys.rawValue)")
         }
     }
-    /// How big List's text is set, from the right-click menu or ⌘+ and ⌘−.
+    /// How big List's text is set, and the peek's with it, from the right-click
+    /// menu or ⌘+ and ⌘−.
     @Published var textSize: TextSize {
         didSet {
             guard textSize != oldValue else { return }
@@ -155,7 +156,7 @@ final class NotchModel: ObservableObject {
     /// then reused, since the panel's frame is asked for on every mouse move.
     var peekHeight: CGFloat {
         guard let day = feed?.latest else { return topInset + 190 }
-        let key = PeekKey(top: (day.topStory ?? day.cards.first)?.item, count: day.count, topInset: topInset)
+        let key = PeekKey(top: (day.topStory ?? day.cards.first)?.item, count: day.count, topInset: topInset, textSize: textSize)
         if let cached = peekHeightCache, cached.key == key { return cached.height }
         let height = PeekView.height(model: self, day: day)
         peekHeightCache = (key, height)
@@ -166,6 +167,7 @@ final class NotchModel: ObservableObject {
         let top: Feed.Item?
         let count: Int
         let topInset: CGFloat
+        let textSize: TextSize
     }
 
     private var peekHeightCache: (key: PeekKey, height: CGFloat)?

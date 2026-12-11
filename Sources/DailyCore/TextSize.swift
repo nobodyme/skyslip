@@ -1,6 +1,7 @@
 import Foundation
 
-/// How big List's text is set: its stories, prompts and day heading. Large is
+/// How big List's text is set: its stories, prompts and day heading, and the
+/// top story in the morning peek, which is shown as List shows it. Large is
 /// the size the app has always used, the blog's own sizes; Medium and Small
 /// are two steps down for people who'd rather see more of the day at once.
 /// Chosen from "List Text Size" in the right-click menu, or ⌘+ and ⌘− while
@@ -8,7 +9,7 @@ import Foundation
 ///
 /// Only List's reading text changes. The labels, buttons and day links around
 /// it stay as they are, and so does the panel: smaller text gets more room,
-/// not a smaller window. Cards and the morning peek keep one size for everyone.
+/// not a smaller window. Cards keep one size for everyone.
 public enum TextSize: String, CaseIterable, Sendable {
     case small, medium, large
 
@@ -82,7 +83,7 @@ public enum TextSize: String, CaseIterable, Sendable {
         }
     }
 
-    /// The right-click menu's submenu. Named for List, as that's all it changes.
+    /// The right-click menu's submenu. Named for List, as Cards keep their size.
     public static let menuTitle = "List Text Size"
 
     /// The choices, biggest first, as they're listed in the menu.

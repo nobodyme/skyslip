@@ -202,7 +202,7 @@ struct PillView: View {
 // MARK: - Peek
 
 /// Once a day: the top story only, the way List shows an item but a step smaller
-/// (`ItemSizes.peek`), so the 4 lines reach the source. The panel
+/// (`ItemSizes.peek`, at List's text size), so the 4 lines reach the source. The panel
 /// is as tall as this view's content, so a shorter story gives a shorter peek
 /// with the buttons the same distance below it.
 struct PeekView: View {
@@ -230,7 +230,7 @@ struct PeekView: View {
 
             if let top = day.topStory ?? day.cards.first {
                 // At most 4 lines, then "…". The same room above the buttons at any length.
-                ItemRow(model: model, item: top.item, colour: top.section.mark, panel: top.section.shades.first, sizes: .peek)
+                ItemRow(model: model, item: top.item, colour: top.section.mark, panel: top.section.shades.first, sizes: .peek.scaled(model.textSize))
                     .lineLimit(4)
                     .padding(.bottom, 12)
             }

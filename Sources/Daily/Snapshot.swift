@@ -97,9 +97,10 @@ enum Snapshot {
             + ["3a4-list-prompt-long", "3a5-list-prompt-long-open"].map {
                 (($0, NotchModel.Mode.expanded, ViewMode.list, 0, long.at.day, false, false, true, WaitingStatus?.none, Placement.notch), long.feed, false)
             }
-        // List at the text sizes below Large: the same shots, named
-        // "…-text-medium" and "…-text-small".
-        let sized: Set<String> = ["3a-list", "3a2-list-prompts", "3a4-list-prompt-long", "3a5-list-prompt-long-open"]
+        // List and the peek at the text sizes below Large: the same shots,
+        // named "…-text-medium" and "…-text-small".
+        let sized: Set<String> = ["2-peek", "2b-peek-short-story", "2c-peek-long-story",
+                                  "3a-list", "3a2-list-prompts", "3a4-list-prompt-long", "3a5-list-prompt-long-open"]
         let runs = all.map { ($0, TextSize.large) } + [TextSize.medium, .small].flatMap { size in
             all.filter { sized.contains($0.0.0) }.map { ($0, size) }
         }
