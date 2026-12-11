@@ -97,8 +97,16 @@ enum Snapshot {
             + ["3a4-list-prompt-long", "3a5-list-prompt-long-open"].map {
                 (($0, NotchModel.Mode.expanded, ViewMode.list, 0, long.at.day, false, false, true, WaitingStatus?.none, Placement.notch), long.feed, false)
             }
-        for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed, sheet) in all {
-            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement)
+        // The text sizes below Large, for the states that show the day's text:
+        // the same shots, named "…-text-medium" and "…-text-small".
+        let sized: Set<String> = ["2-peek", "3a-list", "3a4-list-prompt-long", "3b-cards-top-story", "3c-cards-builders",
+                                  "3f1-cards-prompt-short", "3f3-cards-prompt-long", "3f4-cards-prompt-sheet"]
+        let runs = all.map { ($0, TextSize.large) } + [TextSize.medium, .small].flatMap { size in
+            all.filter { sized.contains($0.0.0) }.map { ($0, size) }
+        }
+        for (((baseName, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed, sheet), textSize) in runs {
+            let name = textSize == .large ? baseName : "\(baseName)-text-\(textSize.rawValue)"
+            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement, textSize: textSize)
             if name.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
                 model.toggleListPrompt(feed.days[long.at.day].cards[long.at.card].item.title)
             }

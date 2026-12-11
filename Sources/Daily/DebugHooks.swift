@@ -10,7 +10,8 @@ import DailyCore
 ///   open build/*.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR="$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/shots"
 ///   scripts/debug.sh expand | cards | list | next | prev | older | newer | today | collapse | hover | hide | capture | refresh
 ///   scripts/debug.sh clock:<ISO 8601>   (pretend it's this time and re-evaluate the 9:00 AM release gate)
-///   scripts/debug.sh key:up | key:down | key:left | key:right | key:t | key:esc
+///   scripts/debug.sh key:up | key:down | key:left | key:right | key:t | key:esc | key:cmd-plus | key:cmd-minus
+///   scripts/debug.sh text:large | text:medium | text:small   (the menu's Text Size)
 ///   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 ///   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (press, move dy points down (negative is up) over ms, release)
 ///   scripts/debug.sh swipe:up | swipe:down | swipe:left | swipe:right | swipe:flick | wheel:up | wheel:down
@@ -87,6 +88,12 @@ final class DebugHooks {
                 self?.capture("\(mode)-\(view)-day\(day)-card\(card)\(sheet ? "-sheet" : "")")
             }
             .store(in: &cancellables)
+        model.$textSize
+            .dropFirst()
+            .removeDuplicates()
+            .debounce(for: .milliseconds(700), scheduler: RunLoop.main)
+            .sink { [weak self] size in self?.capture("text-\(size.rawValue)") }
+            .store(in: &cancellables)
         model.$copiedPrompt
             .dropFirst()
             .sink { prompt in Self.log("copied \(prompt.map { "\"\($0)\"" } ?? "cleared")") }
@@ -110,6 +117,8 @@ final class DebugHooks {
         case "menubar": model.setPlacement(.menuBar)
         case "notch": model.setPlacement(.notch)
         case "swap-arrows": model.cardArrowKeys = model.cardArrowKeys.swapped
+        case let size where size.hasPrefix("text:"):
+            if let value = TextSize(rawValue: String(size.dropFirst(5))) { model.textSize = value } else { Self.log("unknown text size \(size)") }
         case "capture": capture("manual")
         case "refresh": Task { await model.refresh() }
         case let clock where clock.hasPrefix("clock:"): setClock(String(clock.dropFirst(6)))
@@ -131,6 +140,7 @@ final class DebugHooks {
     private static let keyCodes: [String: (UInt16, String)] = [
         "up": (126, "\u{F700}"), "down": (125, "\u{F701}"), "left": (123, "\u{F702}"), "right": (124, "\u{F703}"),
         "w": (13, "w"), "s": (1, "s"), "j": (38, "j"), "k": (40, "k"), "t": (17, "t"), "esc": (53, "\u{1B}"),
+        "cmd-plus": (24, "="), "cmd-minus": (27, "-"),
     ]
 
     /// Pretends it's this time (ISO 8601, e.g. 2026-12-01T07:30:00+05:30) and
@@ -144,7 +154,8 @@ final class DebugHooks {
 
     private func press(_ name: String) {
         guard let (code, characters) = Self.keyCodes[name],
-              let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+              let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: name.hasPrefix("cmd-") ? .command : [],
+                                           timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: panel.windowNumber, context: nil, characters: characters,
                                            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
         else { return Self.log("unknown key \(name)") }

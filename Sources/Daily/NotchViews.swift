@@ -91,6 +91,7 @@ struct NotchMenu: View {
             model.setPlacement(model.placement == .menuBar ? .notch : .menuBar)
         }
         NaturalArrowKeysToggle(model: model)
+        TextSizePicker(model: model)
         Divider()
         Button("About \(Product.name)") { model.showAbout() }
         if let updates = model.updates, updates.isRunning {
@@ -123,6 +124,21 @@ struct NaturalArrowKeysToggle: View {
         } else {
             Toggle(CardArrowKeys.menuTitle, isOn: natural)
         }
+    }
+}
+
+/// "Text Size ›" with Large, Medium and Small, the one in use ticked. ⌘+ and
+/// ⌘− step through them while the day is open.
+struct TextSizePicker: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        Picker(TextSize.menuTitle, selection: $model.textSize) {
+            ForEach(TextSize.menuOrder, id: \.self) { size in
+                Text(size.title).tag(size)
+            }
+        }
+        .pickerStyle(.menu)
     }
 }
 
@@ -214,7 +230,7 @@ struct PeekView: View {
 
             if let top = day.topStory ?? day.cards.first {
                 // At most 4 lines, then "…". The same room above the buttons at any length.
-                ItemRow(model: model, item: top.item, colour: top.section.mark, panel: top.section.shades.first, sizes: .peek)
+                ItemRow(model: model, item: top.item, colour: top.section.mark, panel: top.section.shades.first, sizes: .peek.scaled(model.textSize))
                     .lineLimit(4)
                     .padding(.bottom, 12)
             }
@@ -371,6 +387,8 @@ struct DailyList: View {
         }
     }
 
+    private var text: TextSizing { TextSizing(model.textSize) }
+
     private var content: some View {
             VStack(alignment: .leading, spacing: 0) {
                 // The blog's 14.5px from the label's baseline to the top of the day's
@@ -396,9 +414,11 @@ struct DailyList: View {
                             .foregroundStyle(Theme.muted)
                     }
                     Button { model.open(day.url) } label: {
-                        // The blog's 30px semibold, tracked -0.03em, and its 18px date
-                        Text(DayFormat.weekday(day.date)).font(Theme.body(30, .semibold)).kerning(-0.9).foregroundColor(Theme.headline)
-                            + Text("  \(DayFormat.dayMonth(day.date))").font(Theme.body(18)).foregroundColor(Theme.muted)
+                        // The blog's 30px semibold, tracked -0.03em, and its 18px
+                        // date, a step smaller with the text
+                        let weekday = text.points(30)
+                        Text(DayFormat.weekday(day.date)).font(Theme.body(weekday, .semibold)).kerning(-0.03 * weekday).foregroundColor(Theme.headline)
+                            + Text("  \(DayFormat.dayMonth(day.date))").font(Theme.body(text.points(18))).foregroundColor(Theme.muted)
                     }
                     .buttonStyle(.plain)
                     .help("Open on the blog")
@@ -412,8 +432,8 @@ struct DailyList: View {
                         ForEach(section.items.indices.map { ("\(section.heading)-\($0)", section.items[$0]) }, id: \.0) { _, item in
                             // 32pt between posts, and 45pt from a post to the
                             // next section's label, as on the blog
-                            ItemRow(model: model, item: item, colour: section.mark, panel: section.shades.first)
-                                .padding(.bottom, 32)
+                            ItemRow(model: model, item: item, colour: section.mark, panel: section.shades.first, sizes: .list.scaled(model.textSize))
+                                .padding(.bottom, text.spacing(32))
                         }
                     } header: {
                         Text(section.heading.uppercased()).kerning(0.6)
@@ -751,6 +771,29 @@ struct ItemSizes {
     static let peek = ItemSizes(text: 14, lineSpacing: 5, source: 12, code: 13, bulletLift: 3,
                                 promptGist: 13.5, prompt: 13.5, promptCode: 12.5, promptLineSpacing: 4.5,
                                 promptColumn: nil, copyIcon: 11.5)
+
+    /// These sizes at a text size: the type and its spacing step down together,
+    /// in the same column.
+    func scaled(_ size: TextSize) -> ItemSizes {
+        let t = TextSizing(size)
+        return ItemSizes(text: t.points(text), lineSpacing: t.spacing(lineSpacing), source: t.points(source), code: t.points(code),
+                         bulletLift: t.spacing(bulletLift), promptGist: t.points(promptGist), prompt: t.points(prompt),
+                         promptCode: t.points(promptCode), promptLineSpacing: t.spacing(promptLineSpacing),
+                         promptColumn: promptColumn, copyIcon: t.points(copyIcon))
+    }
+}
+
+/// `TextSize` in points, for the views.
+struct TextSizing {
+    let size: TextSize
+
+    init(_ size: TextSize) { self.size = size }
+
+    /// Type set at `large` points at Large.
+    func points(_ large: CGFloat) -> CGFloat { CGFloat(size.points(Double(large))) }
+
+    /// A gap or line spacing that goes with that type.
+    func spacing(_ large: CGFloat) -> CGFloat { CGFloat(size.spacing(Double(large))) }
 }
 
 /// Text with `backticks` shown as code, the one formatting Daily allows.
@@ -1041,6 +1084,8 @@ struct Poster: View {
 
     private var quotedPrompt: String { "“\(card.item.title)”" }
 
+    private var text: TextSizing { TextSizing(model.textSize) }
+
     private var headerRow: some View {
         HStack {
             Text(card.section.heading.uppercased())
@@ -1058,7 +1103,7 @@ struct Poster: View {
     /// As on the blog's Cards, the headline's lines are balanced and the gist
     /// never ends on a word of its own.
     private func standardBody(ink: Color, layout: CardLayout) -> some View {
-        let (titleSize, codeSize, titleWeight, tracking, titleLeading, gistSize, spacing):
+        let (largeTitle, largeCode, titleWeight, largeTracking, largeLeading, largeGist, largeSpacing):
             (CGFloat, CGFloat, Font.Weight, CGFloat, CGFloat, CGFloat, CGFloat) = switch layout {
             case .compactHeadline:
                 (18, 16.5, .semibold, -0.3, 2.5, 15.5, 11)
@@ -1067,6 +1112,10 @@ struct Poster: View {
             case .standard, .prompt:
                 (21, 19, .semibold, -0.4, 2.5, 16, 12)
             }
+        // Those are Large's; a smaller text size steps them all down together.
+        let titleSize = text.points(largeTitle), codeSize = text.points(largeCode), gistSize = text.points(largeGist)
+        let tracking = largeTracking * titleSize / largeTitle
+        let titleLeading = text.spacing(largeLeading), spacing = text.spacing(largeSpacing)
         let textWidth = Self.size.width - 2 * Self.padding
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -1086,7 +1135,7 @@ struct Poster: View {
                 if let gist = card.item.gist {
                     Text(styled(gist, font: Theme.body(gistSize, .regular), code: .system(size: gistSize - 1, design: .monospaced)))
                         .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.88))
-                        .lineSpacing(5)
+                        .lineSpacing(text.spacing(5))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(width: WrapWidths.gist(gist, size: gistSize, maxWidth: textWidth), alignment: .leading)
                 }
@@ -1109,15 +1158,15 @@ struct Poster: View {
         // The headline's last line to the prompt's first capitals is the same
         // whatever the prompt's size: 12pt to a 15pt prompt's box, less for
         // bigger type, which starts lower in its box.
-        let promptSize = CGFloat(PromptType.of(card.item.title).size)
-        let headlineGap = 12 + WrapWidths.capTop(size: 15) - WrapWidths.capTop(size: promptSize)
+        let promptSize = CGFloat(PromptType.of(card.item.title, textSize: model.textSize).size)
+        let headlineGap = text.spacing(12) + WrapWidths.capTop(size: text.points(15)) - WrapWidths.capTop(size: promptSize)
         return VStack(alignment: .leading, spacing: 0) {
             headerRow
                 .layoutPriority(2)
             Spacer(minLength: 12)
 
             if let gist = card.item.gist {
-                let size: CGFloat = 18.5, kerning = -0.025 * size
+                let size = text.points(18.5), kerning = -0.025 * size
                 Text(styled(gist, font: Theme.body(size, .semibold), code: .system(size: size - 1, weight: .semibold, design: .monospaced)))
                     .kerning(kerning)
                     .lineSpacing(WrapWidths.lineSpacing(size: size, lineHeight: 1.24))
@@ -1150,7 +1199,7 @@ struct Poster: View {
     /// shows whole; past that, the first 7 under a 40pt fade, and "Show full
     /// prompt" in the section's bright colour under them.
     private func promptText(ink: Color, width: CGFloat) -> some View {
-        let type = PromptType.of(card.item.title)
+        let type = PromptType.of(card.item.title, textSize: model.textSize)
         let size = CGFloat(type.size)
         let spacing = WrapWidths.lineSpacing(size: size, lineHeight: type.lineHeight)
         let lines = WrapWidths.lineCount(quotedPrompt, size: size, width: width)
@@ -1200,7 +1249,7 @@ struct Poster: View {
     /// card's header row was, the prompt at 15pt scrolling in the room between,
     /// and a full-width Copy prompt button at the foot.
     private func promptSheet(ink: Color) -> some View {
-        let size: CGFloat = 15
+        let size = text.points(15)
         let copied = model.copiedPrompt == card.item.title
         return VStack(alignment: .leading, spacing: 12) {
             HStack {

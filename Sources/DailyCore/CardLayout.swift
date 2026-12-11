@@ -48,12 +48,14 @@ public struct PromptType: Equatable, Sendable {
     /// lines under a fade and "Show full prompt" opens the rest in a sheet.
     public static let maxLines = 7
 
-    /// Up to 140 characters: 19pt. Up to 300: 17pt. Longer: 15pt.
-    public static func of(_ prompt: String) -> PromptType {
-        switch prompt.count {
+    /// Up to 140 characters: 19pt. Up to 300: 17pt. Longer: 15pt. Those are
+    /// the sizes at Large; a smaller `TextSize` steps each one down.
+    public static func of(_ prompt: String, textSize: TextSize = .default) -> PromptType {
+        let large: PromptType = switch prompt.count {
         case ...140: PromptType(size: 19, lineHeight: 1.4)
         case ...300: PromptType(size: 17, lineHeight: 1.45)
         default: PromptType(size: 15, lineHeight: 1.52)
         }
+        return PromptType(size: textSize.points(large.size), lineHeight: large.lineHeight)
     }
 }

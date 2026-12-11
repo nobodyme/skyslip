@@ -25,6 +25,7 @@ public final class Preferences: @unchecked Sendable {
         static let viewMode = "viewMode"
         static let placement = "placement"
         static let cardArrowKeys = "cardArrowKeys"
+        static let textSize = "textSize"
         static let lastSeenDate = "lastSeenDate"
         static let lastPeekedDate = "lastPeekedDate"
         static let etag = "feedETag"
@@ -46,6 +47,13 @@ public final class Preferences: @unchecked Sendable {
     public var cardArrowKeys: CardArrowKeys {
         get { defaults.string(forKey: Key.cardArrowKeys).flatMap(CardArrowKeys.init(rawValue:)) ?? .upForNext }
         set { defaults.set(newValue.rawValue, forKey: Key.cardArrowKeys) }
+    }
+
+    /// Large, the size the app has always used, until someone picks a smaller
+    /// one from the right-click menu or with ⌘−.
+    public var textSize: TextSize {
+        get { defaults.string(forKey: Key.textSize).flatMap(TextSize.init(rawValue:)) ?? .default }
+        set { defaults.set(newValue.rawValue, forKey: Key.textSize) }
     }
 
     /// Explicit placement chosen from the right-click menu. `nil` means automatic:
