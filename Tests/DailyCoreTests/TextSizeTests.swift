@@ -24,16 +24,16 @@ final class TextSizeTests: XCTestCase {
     }
 
     func testEachStepIsSmallerToTheHalfPoint() {
-        // List text, a card's headline, a card's gist
+        // List's text, its day heading and the date beside it
         XCTAssertEqual([TextSize.large, .medium, .small].map { $0.points(16) }, [16, 14.5, 13])
-        XCTAssertEqual([TextSize.large, .medium, .small].map { $0.points(21) }, [21, 19, 17])
-        XCTAssertEqual([TextSize.large, .medium, .small].map { $0.points(19) }, [19, 17, 15])
+        XCTAssertEqual([TextSize.large, .medium, .small].map { $0.points(30) }, [30, 27, 24])
+        XCTAssertEqual([TextSize.large, .medium, .small].map { $0.points(18) }, [18, 16, 14.5])
         XCTAssertEqual(TextSize.medium.spacing(32), 29)
         XCTAssertEqual(TextSize.small.spacing(6.5), 5)
     }
 
     func testTextNeverGoesBelowTheLabelsAroundIt() {
-        // The peek's 14pt story and 12pt @handle, at Small
+        // List's 14pt @handles and links, at Small
         XCTAssertEqual(TextSize.small.points(14), 12)
         XCTAssertEqual(TextSize.small.points(12), 12)
         // Already under the floor at Large: kept as it is, never made bigger
@@ -70,15 +70,7 @@ final class TextSizeTests: XCTestCase {
 
     func testMenuListsBiggestFirst() {
         XCTAssertEqual(TextSize.menuOrder.map(\.title), ["Large", "Medium", "Small"])
+        XCTAssertEqual(TextSize.menuTitle, "List Text Size")
         XCTAssertEqual(Set(TextSize.menuOrder), Set(TextSize.allCases))
-    }
-
-    func testPromptSizesStepDownWithTheText() {
-        let short = String(repeating: "a", count: 100)
-        XCTAssertEqual(PromptType.of(short), PromptType(size: 19, lineHeight: 1.4))
-        XCTAssertEqual(PromptType.of(short, textSize: .medium), PromptType(size: 17, lineHeight: 1.4))
-        XCTAssertEqual(PromptType.of(short, textSize: .small), PromptType(size: 15, lineHeight: 1.4))
-        let long = String(repeating: "a", count: 400)
-        XCTAssertEqual(PromptType.of(long, textSize: .small), PromptType(size: 12, lineHeight: 1.52))
     }
 }

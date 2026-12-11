@@ -49,8 +49,8 @@ public final class Preferences: @unchecked Sendable {
         set { defaults.set(newValue.rawValue, forKey: Key.cardArrowKeys) }
     }
 
-    /// Large, the size the app has always used, until someone picks a smaller
-    /// one from the right-click menu or with ⌘−.
+    /// List's text size: Large, the size the app has always used, until someone
+    /// picks a smaller one from the right-click menu or with ⌘−.
     public var textSize: TextSize {
         get { defaults.string(forKey: Key.textSize).flatMap(TextSize.init(rawValue:)) ?? .default }
         set { defaults.set(newValue.rawValue, forKey: Key.textSize) }

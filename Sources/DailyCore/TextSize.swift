@@ -1,22 +1,22 @@
 import Foundation
 
-/// How big the day's text is set: the stories in List, the peek and Cards.
-/// Large is the size the app has always used, the blog's own sizes; Medium
-/// and Small are two steps down for people who'd rather see more at once.
-/// Chosen from "Text Size" in the right-click menu, or ⌘+ and ⌘− while the
-/// day is open, as in Mail, Messages and News.
+/// How big List's text is set: its stories, prompts and day heading. Large is
+/// the size the app has always used, the blog's own sizes; Medium and Small
+/// are two steps down for people who'd rather see more of the day at once.
+/// Chosen from "List Text Size" in the right-click menu, or ⌘+ and ⌘− while
+/// List is open, as in Mail, Messages and News.
 ///
-/// Only the reading text changes. The labels, buttons, day links and key hints
-/// around it stay as they are, and so do the panel and the cards: smaller
-/// text gets more room, not a smaller window.
+/// Only List's reading text changes. The labels, buttons and day links around
+/// it stay as they are, and so does the panel: smaller text gets more room,
+/// not a smaller window. Cards and the morning peek keep one size for everyone.
 public enum TextSize: String, CaseIterable, Sendable {
     case small, medium, large
 
     /// Large: what the app has always shown, so nobody's text moves.
     public static let `default` = TextSize.large
 
-    /// How much smaller than Large: about 1.5pt a step on 16pt List text
-    /// (16, 14.5, 13), 2pt on a card's 21pt headline (21, 19, 17).
+    /// How much smaller than Large: about 1.5pt a step on List's 16pt text
+    /// (16, 14.5, 13), 3pt on its 30pt day heading (30, 27, 24).
     public var scale: Double {
         switch self {
         case .large: 1
@@ -82,8 +82,8 @@ public enum TextSize: String, CaseIterable, Sendable {
         }
     }
 
-    /// The right-click menu's submenu.
-    public static let menuTitle = "Text Size"
+    /// The right-click menu's submenu. Named for List, as that's all it changes.
+    public static let menuTitle = "List Text Size"
 
     /// The choices, biggest first, as they're listed in the menu.
     public static let menuOrder: [TextSize] = [.large, .medium, .small]
