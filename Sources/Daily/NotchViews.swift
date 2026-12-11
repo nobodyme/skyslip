@@ -342,7 +342,12 @@ struct DayNav: View {
     }
 }
 
-/// List: the day as bulleted paragraphs under sticky section labels.
+/// List: the day as bulleted paragraphs under section labels.
+///
+/// The stack is eager, not lazy: a day is about 20 paragraphs, laid out once
+/// when it opens. A `LazyVStack` laid each paragraph out again as it scrolled
+/// into view, 10 to 18 ms a time, which dropped frames on a 60 Hz screen. The
+/// labels scroll with the text, since only a lazy stack can pin them.
 struct DailyList: View {
     @ObservedObject var model: NotchModel
     let day: Feed.Day
@@ -362,12 +367,12 @@ struct DailyList: View {
                 content.frame(maxHeight: .infinity, alignment: .top).clipped()
             }
         } else {
-            ScrollView { content }.scrollIndicators(.never)
+            ResponsiveScrollView { content }
         }
     }
 
     private var content: some View {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+            VStack(alignment: .leading, spacing: 0) {
                 // The blog's 14.5px from the label's baseline to the top of the day's
                 // capitals: 4pt of spacing plus the fonts' own 10pt (the label's
                 // descent and the room above the day's capitals).
@@ -403,7 +408,7 @@ struct DailyList: View {
                 ForEach(day.sections) { section in
                     Section {
                         // IDs must be unique across the whole stack, not just the section,
-                        // or the lazy stack draws only one of two rows that share one.
+                        // or SwiftUI draws only one of two rows that share one.
                         ForEach(section.items.indices.map { ("\(section.heading)-\($0)", section.items[$0]) }, id: \.0) { _, item in
                             // 32pt between posts, and 45pt from a post to the
                             // next section's label, as on the blog
@@ -417,13 +422,104 @@ struct DailyList: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 13)
                             .padding(.bottom, 14)
-                            .background(Color.black)
                     }
                 }
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 20)
     }
+}
+
+/// A vertical scroller for SwiftUI content that scrolls the way other Mac apps
+/// do. SwiftUI's own `ScrollView` opts out of AppKit's responsive scrolling
+/// (`isCompatibleWithResponsiveScrolling` is false for it), so it moves with
+/// each scroll event as it arrives instead of in step with the display, and
+/// the List judders a little next to Messages. This is a plain `NSScrollView`,
+/// which keeps responsive scrolling, with the content hosted inside it.
+struct ResponsiveScrollView<Content: View>: NSViewRepresentable {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.contentView = FlippedClipView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
+        scroll.horizontalScrollElasticity = .none
+        scroll.automaticallyAdjustsContentInsets = false
+
+        let host = FirstMouseHostingView(rootView: AnyView(EmptyView()))
+        host.sizingOptions = [.intrinsicContentSize]
+        host.translatesAutoresizingMaskIntoConstraints = false
+        let document = FlippedView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(host)
+        scroll.documentView = document
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            host.topAnchor.constraint(equalTo: document.topAnchor),
+            host.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+        ])
+
+        // The content is laid out at the scroller's width, so its height is
+        // right for that width. Follow the width when the panel resizes.
+        scroll.contentView.postsFrameChangedNotifications = true
+        context.coordinator.observe(scroll)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.content = AnyView(content.environment(\.self, context.environment))
+        context.coordinator.update(scroll)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor
+    final class Coordinator {
+        var content = AnyView(EmptyView())
+        private var observer: NSObjectProtocol?
+
+        func observe(_ scroll: NSScrollView) {
+            observer = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: .main
+            ) { [weak self, weak scroll] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let scroll else { return }
+                    self.update(scroll)
+                }
+            }
+        }
+
+        func update(_ scroll: NSScrollView) {
+            guard let host = scroll.documentView?.subviews.first as? FirstMouseHostingView<AnyView> else { return }
+            let width = scroll.contentView.bounds.width
+            host.rootView = AnyView(content.frame(width: max(width, 1)))
+        }
+
+        deinit {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+        }
+    }
+}
+
+/// Lays the scrolled content out from the top, as SwiftUI's `ScrollView` does.
+final class FlippedClipView: NSClipView {
+    override var isFlipped: Bool { true }
+}
+
+/// The scrolled document: a plain view around the hosted content. It must be
+/// plain: `NSHostingView` overrides `scrollWheel(with:)`, and with it as the
+/// document view AppKit turns responsive scrolling off again.
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }
 
 /// One item in List: stories are bulleted paragraphs, while prompts use a
