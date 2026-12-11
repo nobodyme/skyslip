@@ -81,4 +81,15 @@ final class TextWrapTests: XCTestCase {
         XCTAssertEqual(wrap.linesShown(limit: 5, width: 300), 5)
         XCTAssertEqual(wrap.linesShown(limit: 9, width: 300), 6)
     }
+
+    func testTextRunsFindWhereTheLastCharacterLands() throws {
+        let runs = TextRuns([(headline, font(16, bold: true), 0), ("  @someone\u{00A0}M", font(14), 0)])
+        let length = (headline + "  @someone\u{00A0}M" as NSString).length
+        let place = try XCTUnwrap(runs.place(ofCharacterAt: length - 1, width: width))
+        XCTAssertEqual(place.line, place.lines - 1, "the last character is on the last line")
+        XCTAssertGreaterThan(place.lines, 1)
+        XCTAssertGreaterThan(place.maxX, place.minX)
+        XCTAssertLessThanOrEqual(place.maxX, width)
+        XCTAssertNil(runs.place(ofCharacterAt: length, width: width), "past the end")
+    }
 }

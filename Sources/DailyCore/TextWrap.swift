@@ -104,3 +104,39 @@ public struct TextWrap {
         return extraLine ?? maxWidth
     }
 }
+
+/// Text in runs of different fonts, laid out with Core Text as SwiftUI lays out
+/// a `Text`, to find where one character lands: SwiftUI can't say where a run
+/// inside a `Text` is drawn, and List puts a Copy button over the end of one.
+public struct TextRuns {
+    private let setter: CTFramesetter
+
+    /// Each run's text, font and tracking in points (0 for none, as `TextWrap`).
+    public init(_ runs: [(text: String, font: CTFont, kerning: Double)]) {
+        let out = NSMutableAttributedString()
+        let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
+        let kernKey = NSAttributedString.Key(kCTKernAttributeName as String)
+        for run in runs {
+            var attributes: [NSAttributedString.Key: Any] = [fontKey: run.font]
+            if run.kerning != 0 { attributes[kernKey] = run.kerning }
+            out.append(NSAttributedString(string: run.text, attributes: attributes))
+        }
+        setter = CTFramesetterCreateWithAttributedString(out)
+    }
+
+    /// Where the character at UTF-16 offset `index` sits at `width`: the line
+    /// it's on (from 0), how many lines there are, and its left and right edges.
+    public func place(ofCharacterAt index: Int, width: Double) -> (line: Int, lines: Int, minX: Double, maxX: Double)? {
+        let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: 100_000), transform: nil)
+        let frame = CTFramesetterCreateFrame(setter, CFRange(location: 0, length: 0), path, nil)
+        guard let lines = CTFrameGetLines(frame) as? [CTLine] else { return nil }
+        for (number, line) in lines.enumerated() {
+            let range = CTLineGetStringRange(line)
+            guard index >= range.location, index < range.location + range.length else { continue }
+            let minX = CTLineGetOffsetForStringIndex(line, index, nil)
+            let maxX = CTLineGetOffsetForStringIndex(line, index + 1, nil)
+            return (number, lines.count, Double(minX), Double(maxX))
+        }
+        return nil
+    }
+}
