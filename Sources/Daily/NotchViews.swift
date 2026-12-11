@@ -91,6 +91,7 @@ struct NotchMenu: View {
             model.setPlacement(model.placement == .menuBar ? .notch : .menuBar)
         }
         NaturalArrowKeysToggle(model: model)
+        TextSizePicker(model: model)
         Divider()
         Button("About \(Product.name)") { model.showAbout() }
         if let updates = model.updates, updates.isRunning {
@@ -123,6 +124,21 @@ struct NaturalArrowKeysToggle: View {
         } else {
             Toggle(CardArrowKeys.menuTitle, isOn: natural)
         }
+    }
+}
+
+/// "List Text Size ›" with Large, Medium and Small, the one in use ticked.
+/// ⌘+ and ⌘− step through them while List is open.
+struct TextSizePicker: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        Picker(TextSize.menuTitle, selection: $model.textSize) {
+            ForEach(TextSize.menuOrder, id: \.self) { size in
+                Text(size.title).tag(size)
+            }
+        }
+        .pickerStyle(.menu)
     }
 }
 
@@ -186,7 +202,7 @@ struct PillView: View {
 // MARK: - Peek
 
 /// Once a day: the top story only, the way List shows an item but a step smaller
-/// (`ItemSizes.peek`), so the 4 lines reach the source. The panel
+/// (`ItemSizes.peek`, at List's text size), so the 4 lines reach the source. The panel
 /// is as tall as this view's content, so a shorter story gives a shorter peek
 /// with the buttons the same distance below it.
 struct PeekView: View {
@@ -214,7 +230,7 @@ struct PeekView: View {
 
             if let top = day.topStory ?? day.cards.first {
                 // At most 4 lines, then "…". The same room above the buttons at any length.
-                ItemRow(model: model, item: top.item, colour: top.section.mark, panel: top.section.shades.first, sizes: .peek)
+                ItemRow(model: model, item: top.item, colour: top.section.mark, panel: top.section.shades.first, sizes: .peek.scaled(model.textSize))
                     .lineLimit(4)
                     .padding(.bottom, 12)
             }
@@ -371,6 +387,8 @@ struct DailyList: View {
         }
     }
 
+    private var text: TextSizing { TextSizing(model.textSize) }
+
     private var content: some View {
             VStack(alignment: .leading, spacing: 0) {
                 // The blog's 14.5px from the label's baseline to the top of the day's
@@ -396,9 +414,11 @@ struct DailyList: View {
                             .foregroundStyle(Theme.muted)
                     }
                     Button { model.open(day.url) } label: {
-                        // The blog's 30px semibold, tracked -0.03em, and its 18px date
-                        Text(DayFormat.weekday(day.date)).font(Theme.body(30, .semibold)).kerning(-0.9).foregroundColor(Theme.headline)
-                            + Text("  \(DayFormat.dayMonth(day.date))").font(Theme.body(18)).foregroundColor(Theme.muted)
+                        // The blog's 30px semibold, tracked -0.03em, and its 18px
+                        // date, a step smaller with the text
+                        let weekday = text.points(30)
+                        Text(DayFormat.weekday(day.date)).font(Theme.body(weekday, .semibold)).kerning(-0.03 * weekday).foregroundColor(Theme.headline)
+                            + Text("  \(DayFormat.dayMonth(day.date))").font(Theme.body(text.points(18))).foregroundColor(Theme.muted)
                     }
                     .buttonStyle(.plain)
                     .help("Open on the blog")
@@ -412,8 +432,8 @@ struct DailyList: View {
                         ForEach(section.items.indices.map { ("\(section.heading)-\($0)", section.items[$0]) }, id: \.0) { _, item in
                             // 32pt between posts, and 45pt from a post to the
                             // next section's label, as on the blog
-                            ItemRow(model: model, item: item, colour: section.mark, panel: section.shades.first)
-                                .padding(.bottom, 32)
+                            ItemRow(model: model, item: item, colour: section.mark, panel: section.shades.first, sizes: .list.scaled(model.textSize))
+                                .padding(.bottom, text.spacing(32))
                         }
                     } header: {
                         Text(section.heading.uppercased()).kerning(0.6)
@@ -751,6 +771,29 @@ struct ItemSizes {
     static let peek = ItemSizes(text: 14, lineSpacing: 5, source: 12, code: 13, bulletLift: 3,
                                 promptGist: 13.5, prompt: 13.5, promptCode: 12.5, promptLineSpacing: 4.5,
                                 promptColumn: nil, copyIcon: 11.5)
+
+    /// These sizes at a text size: the type and its spacing step down together,
+    /// in the same column.
+    func scaled(_ size: TextSize) -> ItemSizes {
+        let t = TextSizing(size)
+        return ItemSizes(text: t.points(text), lineSpacing: t.spacing(lineSpacing), source: t.points(source), code: t.points(code),
+                         bulletLift: t.spacing(bulletLift), promptGist: t.points(promptGist), prompt: t.points(prompt),
+                         promptCode: t.points(promptCode), promptLineSpacing: t.spacing(promptLineSpacing),
+                         promptColumn: promptColumn, copyIcon: t.points(copyIcon))
+    }
+}
+
+/// `TextSize` in points, for the views.
+struct TextSizing {
+    let size: TextSize
+
+    init(_ size: TextSize) { self.size = size }
+
+    /// Type set at `large` points at Large.
+    func points(_ large: CGFloat) -> CGFloat { CGFloat(size.points(Double(large))) }
+
+    /// A gap or line spacing that goes with that type.
+    func spacing(_ large: CGFloat) -> CGFloat { CGFloat(size.spacing(Double(large))) }
 }
 
 /// Text with `backticks` shown as code, the one formatting Daily allows.

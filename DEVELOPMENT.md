@@ -38,19 +38,23 @@ open build/SkySlip.app --env DAILY_FEED_URL="file://$HOME/Library/Containers/com
 # Forget what was read, so today pops again
 open build/SkySlip.app --args --reset
 
-# Render every state to PNGs (for checks, PR screenshots and the ones in the README)
+# Render every state to PNGs (for checks, PR screenshots and the ones in the README).
+# List's states and the peek are rendered again at the smaller text sizes,
+# ending in -text-medium and -text-small.
 .build/debug/Daily --snapshot /tmp/shots --feed Tests/DailyCoreTests/Fixtures/latest.json
 
 # Drive and capture the real running app (debug builds only, no Screen Recording needed)
 open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR="$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/live"
 scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, menubar, notch, capture, refresh
 scripts/debug.sh clock:2026-12-01T07:30:00+05:30   # pretend it's this time and re-evaluate the 9:00 AM release gate
-scripts/debug.sh key:up   # real key presses (key:down, key:left, key:right, key:t, key:esc)
+scripts/debug.sh key:up   # real key presses (key:down, key:left, key:right, key:t, key:esc, and key:cmd-plus and key:cmd-minus for List's text size)
 scripts/debug.sh swap-arrows   # the menu's "Natural arrow keys" toggle, which swaps what ↑ and ↓ do in Cards
+scripts/debug.sh text:small   # the menu's List Text Size (also text:medium, text:large)
 scripts/debug.sh click:215,190   # a real click, in points from the panel's top-left
 scripts/debug.sh drag:340,300,-120   # a real mouse drag on the card (negative is up)
 scripts/debug.sh swipe:up   # one hard trackpad swipe with its momentum (also swipe:down, swipe:left and swipe:right for the day, swipe:flick, wheel:up, wheel:down)
 scripts/debug.sh menu       # right-click, log and capture the menu, close it (also about, bug-url, windows, quit)
+scripts/debug.sh "menu:List Text Size"   # the same, with that item's submenu open
 
 # Try updates from build/: DAILY_UPDATES=1 turns them on outside Applications,
 # DAILY_UPDATE_FEED_URL reads another appcast (Sparkle needs http(s), not file://),

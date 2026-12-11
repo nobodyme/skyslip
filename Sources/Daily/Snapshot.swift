@@ -97,9 +97,17 @@ enum Snapshot {
             + ["3a4-list-prompt-long", "3a5-list-prompt-long-open"].map {
                 (($0, NotchModel.Mode.expanded, ViewMode.list, 0, long.at.day, false, false, true, WaitingStatus?.none, Placement.notch), long.feed, false)
             }
-        for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed, sheet) in all {
-            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement)
-            if name.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
+        // List and the peek at the text sizes below Large: the same shots,
+        // named "…-text-medium" and "…-text-small".
+        let sized: Set<String> = ["2-peek", "2b-peek-short-story", "2c-peek-long-story",
+                                  "3a-list", "3a2-list-prompts", "3a4-list-prompt-long", "3a5-list-prompt-long-open"]
+        let runs = all.map { ($0, TextSize.large) } + [TextSize.medium, .small].flatMap { size in
+            all.filter { sized.contains($0.0.0) }.map { ($0, size) }
+        }
+        for (((baseName, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed, sheet), textSize) in runs {
+            let name = textSize == .large ? baseName : "\(baseName)-text-\(textSize.rawValue)"
+            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement, textSize: textSize)
+            if baseName.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
                 model.toggleListPrompt(feed.days[long.at.day].cards[long.at.card].item.title)
             }
             let size = NotchLayout.size(for: mode, model: model)
