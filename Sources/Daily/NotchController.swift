@@ -30,6 +30,47 @@ final class NotchPanel: NSPanel {
 /// Clicks work on the first try, without first focusing the panel.
 final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Set for the List: where the pointer is over this view, from its top-left
+    /// (SwiftUI's coordinates), as it moves; nil once it leaves. Only while the
+    /// pointer is on the view, so it costs nothing otherwise.
+    var onPointer: ((CGPoint?) -> Void)? {
+        didSet { updateTrackingAreas() }
+    }
+    private var pointerArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        pointerArea = nil
+        guard onPointer != nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        pointerArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        reportPointer()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        reportPointer()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        reportPointer()
+    }
+
+    /// Where the pointer really is now, whatever event brought us here.
+    func reportPointer() {
+        guard let onPointer, let window else { return }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        guard visibleRect.contains(point) else { return onPointer(nil) }
+        onPointer(CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y))
+    }
 }
 
 /// Keeps the panel on the notch at the right size for each mode, and turns
@@ -447,7 +488,8 @@ final class NotchController {
         }
     }
 
-    /// Esc closes. In Cards, ↑ brings the next card up from below and ↓ the
+    /// Esc closes. ⌘C copies the List item under the pointer, or the card in
+    /// front, as its Copy icon would. In Cards, ↑ brings the next card up from below and ↓ the
     /// previous one back down, like a phone feed, unless the arrows are switched
     /// from the menu (`CardArrowKeys`). ←/→ move between days and T jumps back
     /// to today. These are the blog's keys.
@@ -455,12 +497,26 @@ final class NotchController {
     /// a sideways swipe changes the day, in Cards and List.
     /// While a prompt's sheet is open, Esc closes the sheet rather than the day,
     /// and scrolling stays in the sheet. The arrow keys still move on, closing it.
+    /// In List, ⌘+ and ⌘− make the text a size bigger or smaller (`TextSize`),
+    /// as in Mail, Messages and News. Cards keep one size for everyone.
     /// Other keys do nothing, quietly: nothing in the panel takes typing, so
-    /// passing them on would only make macOS beep. ⌘ shortcuts still go through.
+    /// passing them on would only make macOS beep. Other ⌘ shortcuts still go through.
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard model.mode == .expanded, event.window === panel || event.window == nil else { return event }
+        // While a story is being dragged out, keys and swipes belong to the drag
+        // (Esc cancels it): they don't page, change days or close the panel.
+        guard !model.isDraggingOut else { return event }
         if event.type == .keyDown {
-            if event.modifierFlags.contains(.command) { return event }
+            if event.modifierFlags.contains(.command) {
+                // ⌘C: the List item under the pointer, or the card in front
+                let isC = event.charactersIgnoringModifiers?.lowercased() == "c" || event.keyCode == 8
+                if isC, event.modifierFlags.intersection([.shift, .option, .control]).isEmpty, model.copyForKeyboard() { return nil }
+                guard model.viewMode == .list,
+                      let step = TextSize.shortcutStep(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers) else { return event }
+                // At the biggest or smallest size, it stays there, quietly.
+                if let next = step > 0 ? model.textSize.bigger : model.textSize.smaller { model.textSize = next }
+                return nil
+            }
             if !event.modifierFlags.intersection([.control, .option]).isEmpty { return nil }
             let chars = event.charactersIgnoringModifiers
             let isNonASCII = chars?.unicodeScalars.contains(where: { !$0.isASCII }) == true

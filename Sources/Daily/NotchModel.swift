@@ -43,6 +43,15 @@ final class NotchModel: ObservableObject {
             DebugHooks.log("cardArrowKeys \(cardArrowKeys.rawValue)")
         }
     }
+    /// How big List's text is set, and the peek's with it, from the right-click
+    /// menu or ⌘+ and ⌘−.
+    @Published var textSize: TextSize {
+        didSet {
+            guard textSize != oldValue else { return }
+            preferences.textSize = textSize
+            DebugHooks.log("textSize \(textSize.rawValue)")
+        }
+    }
     /// Where the app currently lives: in the notch (or top-centre without one),
     /// or as a menu bar icon (auto-selected when another app occupies the notch,
     /// or toggled from the right-click menu).
@@ -50,8 +59,26 @@ final class NotchModel: ObservableObject {
     /// Non-nil when the newest visible day is earlier than today's local date
     /// (e.g. Tuesday morning before Tuesday's edition releases at 9:00 AM).
     @Published private(set) var waitingStatus: WaitingStatus?
-    /// The prompt just copied, for 2 seconds, so its button can say so.
-    @Published private(set) var copiedPrompt: String?
+    /// What was just copied, for 2 seconds, so its button can show a tick.
+    @Published private(set) var copied: Copied?
+    /// The List item under the pointer, by its title: its Copy icon shows, and
+    /// ⌘C copies it. Set from where the pointer really is (`pointerMovedInList`),
+    /// so it holds when the views are rebuilt.
+    @Published private(set) var hoveredItem: String?
+    /// Where each List item is, by its title, in the List's own coordinates.
+    /// Not published: the views report it as they lay out, and only the item
+    /// under the pointer changes what's drawn.
+    var listItemFrames: [String: CGRect] = [:] {
+        // An item opening or closing moves the ones under a resting pointer
+        didSet { if listPointer != nil { updateHoveredItem() } }
+    }
+    private var listPointer: CGPoint?
+    /// Long prompts opened past their 7-line fold in List, by their text. Kept
+    /// here, not in the view, as the views are rebuilt after every change.
+    @Published private(set) var openListPrompts: Set<String> = []
+    /// The story or prompt being dragged out of the notch, which stays where it
+    /// is, dimmed, until the drag ends.
+    @Published private(set) var draggedItem: Feed.Item?
     @Published var geometry: NotchGeometry = .preview
     /// Bumped to rebuild the views from scratch (see NotchController's occlusion handling).
     @Published var renderToken = 0
@@ -89,12 +116,14 @@ final class NotchModel: ObservableObject {
     private var midnightTimer: Task<Void, Never>?
     private var copiedTimer: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
+    private var dragOut: DragOut?
 
     init(preferences: Preferences, client: FeedClient?) {
         self.preferences = preferences
         self.client = client
         self.viewMode = preferences.viewMode
         self.cardArrowKeys = preferences.cardArrowKeys
+        self.textSize = preferences.textSize
         self.state = NotchState(lastSeenDate: preferences.lastSeenDate, lastPeekedDate: preferences.lastPeekedDate)
     }
 
@@ -143,7 +172,7 @@ final class NotchModel: ObservableObject {
     /// then reused, since the panel's frame is asked for on every mouse move.
     var peekHeight: CGFloat {
         guard let day = feed?.latest else { return topInset + 190 }
-        let key = PeekKey(top: (day.topStory ?? day.cards.first)?.item, count: day.count, topInset: topInset)
+        let key = PeekKey(top: (day.topStory ?? day.cards.first)?.item, count: day.count, topInset: topInset, textSize: textSize)
         if let cached = peekHeightCache, cached.key == key { return cached.height }
         let height = PeekView.height(model: self, day: day)
         peekHeightCache = (key, height)
@@ -154,6 +183,7 @@ final class NotchModel: ObservableObject {
         let top: Feed.Item?
         let count: Int
         let topInset: CGFloat
+        let textSize: TextSize
     }
 
     private var peekHeightCache: (key: PeekKey, height: CGFloat)?
@@ -225,6 +255,7 @@ final class NotchModel: ObservableObject {
 
     func collapse() {
         clearCopiedPrompt()
+        pointerMovedInList(nil)
         mutate { $0.collapse() }
         syncIdleRetry()
     }
@@ -303,19 +334,113 @@ final class NotchModel: ObservableObject {
         DebugHooks.log("promptSheet open=false")
     }
 
-    /// Copies a prompt's exact text, without the quotes drawn round it or the
-    /// backticks that mark code, as the blog's Copy button does.
-    func copyPrompt(_ text: String) {
+    /// List's "Show full prompt" opens a long prompt in place; "Show less" folds it.
+    func toggleListPrompt(_ prompt: String) {
+        if openListPrompts.remove(prompt) == nil { openListPrompts.insert(prompt) }
+        DebugHooks.log("listPrompt open=\(openListPrompts.contains(prompt)) chars=\(prompt.count)")
+    }
+
+    /// What a Copy button copied: a whole post (Copy), or just a prompt (Copy
+    /// prompt), by the item's title.
+    struct Copied: Equatable {
+        enum What { case post, prompt }
+        let title: String
+        let what: What
+    }
+
+    func isCopied(_ item: Feed.Item, _ what: Copied.What) -> Bool {
+        copied == Copied(title: item.title, what: what)
+    }
+
+    /// Copy prompt: the prompt's exact text, without the quotes drawn round it
+    /// or the backticks that mark code, as the blog's Copy button does.
+    func copyPrompt(_ item: Feed.Item) {
+        copy(item.promptText, mark: Copied(title: item.title, what: .prompt))
+    }
+
+    /// Copy: the whole post, as `Feed.Item.copyText` sets it out.
+    func copyPost(_ item: Feed.Item) {
+        copy(item.copyText, mark: Copied(title: item.title, what: .post))
+    }
+
+    /// Copy link: the X post's address. Only from the right-click menu, which
+    /// closes as it's chosen, so nothing needs to say it worked.
+    func copyLink(_ item: Feed.Item) {
+        copy(item.url.absoluteString, mark: nil)
+    }
+
+    /// ⌘C: the List item under the pointer, or the card in front, as its own
+    /// Copy icon would. A prompt card's icon copies the prompt, so ⌘C does too.
+    /// False when there's nothing to copy, so the key goes on.
+    func copyForKeyboard() -> Bool {
+        if viewMode == .cards {
+            guard state.cards.indices.contains(state.cardIndex) else { return false }
+            let card = state.cards[state.cardIndex]
+            if card.item.isPrompt { copyPrompt(card.item) } else { copyPost(card.item) }
+            return true
+        }
+        guard let title = hoveredItem, let item = day?.sections.lazy.flatMap(\.items).first(where: { $0.title == title }) else { return false }
+        copyPost(item)
+        return true
+    }
+
+    private func copy(_ text: String, mark: Copied?) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text.replacingOccurrences(of: "`", with: ""), forType: .string)
-        copiedPrompt = text
+        NSPasteboard.general.setString(text, forType: .string)
+        DebugHooks.log("copy \(mark.map { "\($0.what)" } ?? "link") chars=\(text.count)")
+        guard let mark else { return }
+        copied = mark
         copiedTimer?.cancel()
         copiedTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             guard let self, !Task.isCancelled else { return }
-            self.copiedPrompt = nil
+            self.copied = nil
             self.copiedTimer = nil
         }
+    }
+
+    /// Starts dragging `card` out of the notch, from the mouse drag being
+    /// handled now, carrying `text`: by default what the card's Copy icon
+    /// copies here. Only from the pulled-down day, which stays open until the
+    /// drag ends: nothing collapses it meanwhile, as no click lands outside.
+    /// Returns false if no drag started.
+    @discardableResult func beginDragOut(_ card: Card, text: String? = nil, from view: String) -> Bool {
+        // Already on its way out, from the row under this Copy icon: carry what the icon copies.
+        if let dragOut, let text, draggedItem == card.item {
+            dragOut.replaceText(text)
+            return true
+        }
+        guard mode == .expanded, dragOut == nil else { return false }
+        let text = text ?? card.item.copyIconText(in: viewMode)
+        guard let source = DragOut.begin(card, text: text, ended: { [weak self] operation in self?.endDragOut(operation) }) else { return false }
+        dragOut = source
+        dragOutCount += 1
+        draggedItem = card.item
+        DebugHooks.log("drag-out began: card \(card.id + 1) (\(card.item.kind)) from \(view)")
+        return true
+    }
+
+    private func endDragOut(_ operation: NSDragOperation) {
+        DebugHooks.log("drag-out ended: \(operation.isEmpty ? "cancelled" : "dropped") (mode=\(mode))")
+        dragOut = nil
+        draggedItem = nil
+    }
+
+    var isDraggingOut: Bool { dragOut != nil }
+    /// Drags out started so far, so a press can tell that one started during it
+    /// (from a Copy icon inside it), even after the drag has ended.
+    private(set) var dragOutCount = 0
+
+    /// The pointer moved over the List, or the List scrolled under it: `point`
+    /// in the List's own coordinates, nil once it's off the List.
+    func pointerMovedInList(_ point: CGPoint?) {
+        listPointer = point
+        updateHoveredItem()
+    }
+
+    private func updateHoveredItem() {
+        let hit = listPointer.flatMap { point in listItemFrames.first { $0.value.contains(point) }?.key }
+        if hit != hoveredItem { hoveredItem = hit }
     }
 
     /// A link in the panel: opens the URL and hides the panel.
@@ -412,7 +537,7 @@ final class NotchModel: ObservableObject {
     private func clearCopiedPrompt() {
         copiedTimer?.cancel()
         copiedTimer = nil
-        if copiedPrompt != nil { copiedPrompt = nil }
+        if copied != nil { copied = nil }
     }
 
     private func mutate(caller: String = #function, _ transition: (inout NotchState) -> [NotchState.Effect]) {
@@ -461,9 +586,12 @@ final class NotchModel: ObservableObject {
         dayIndex: Int = 0,
         unread: Bool,
         copied: Bool = false,
+        hovered: String? = nil,
         promptSheetOpen: Bool = false,
         waitingStatus: WaitingStatus? = nil,
-        placement: Placement = .notch
+        placement: Placement = .notch,
+        draggedCard: Int? = nil,
+        textSize: TextSize = .default
     ) -> NotchModel {
         let defaults = UserDefaults(suiteName: "daily-preview")!
         defaults.removePersistentDomain(forName: "daily-preview")
@@ -471,13 +599,18 @@ final class NotchModel: ObservableObject {
         preferences.lastSeenDate = unread ? nil : feed.latest.date
         let model = NotchModel(preferences: preferences, client: nil)
         model.placement = placement
+        model.textSize = textSize
         model.state = NotchState.preview(feed: feed, mode: mode, cardIndex: cardIndex, dayIndex: dayIndex, unread: unread, promptSheetOpen: promptSheetOpen)
         model.viewMode = viewMode
         model.waitingStatus = waitingStatus
+        model.hoveredItem = hovered
         if copied {
             // Cards: the card shown. List: the first prompt.
             let card = viewMode == .cards && model.cards.indices.contains(cardIndex) ? model.cards[cardIndex] : model.cards.first { $0.item.isPrompt }
-            model.copiedPrompt = card?.item.title
+            model.copied = card.map { Copied(title: $0.item.title, what: .prompt) }
+        }
+        if let draggedCard, model.cards.indices.contains(draggedCard) {
+            model.draggedItem = model.cards[draggedCard].item
         }
         return model
     }

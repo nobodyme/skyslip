@@ -3,11 +3,13 @@
 #   scripts/debug.sh expand|collapse|list|cards|next|prev|older|newer|today|hover|hide|menubar|notch|capture|refresh
 #   scripts/debug.sh swap-arrows   (the menu's "Natural arrow keys" toggle, which swaps ↑ and ↓ in Cards)
 #   scripts/debug.sh clock:<ISO 8601>   (pretend it's this time, for the 9:00 AM release gate)
-#   scripts/debug.sh key:up|key:down|key:left|key:right|key:t|key:esc
+#   scripts/debug.sh text:large|text:medium|text:small   (the menu's List Text Size)
+#   scripts/debug.sh key:up|key:down|key:left|key:right|key:t|key:esc|key:cmd-plus|key:cmd-minus
 #   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 #   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (a mouse drag; negative dy is up)
 #   scripts/debug.sh swipe:up|swipe:down|swipe:left|swipe:right|swipe:flick|wheel:up|wheel:down
-#   scripts/debug.sh menu|about|bug-url
+#   scripts/debug.sh menu|menu:<item>|about|bug-url   (menu:<item> opens that item's submenu too)
+#   scripts/debug.sh menu@<x>,<y>[:<item>]   (right-clicks that point, from the panel's top-left: a story's own menu)
 #   scripts/debug.sh check-updates|windows|quit
 set -eu
 swift - "$1" <<'SWIFT'

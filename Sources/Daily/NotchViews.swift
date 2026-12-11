@@ -91,6 +91,7 @@ struct NotchMenu: View {
             model.setPlacement(model.placement == .menuBar ? .notch : .menuBar)
         }
         NaturalArrowKeysToggle(model: model)
+        TextSizePicker(model: model)
         Divider()
         Button("About \(Product.name)") { model.showAbout() }
         if let updates = model.updates, updates.isRunning {
@@ -123,6 +124,21 @@ struct NaturalArrowKeysToggle: View {
         } else {
             Toggle(CardArrowKeys.menuTitle, isOn: natural)
         }
+    }
+}
+
+/// "List Text Size ›" with Large, Medium and Small, the one in use ticked.
+/// ⌘+ and ⌘− step through them while List is open.
+struct TextSizePicker: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        Picker(TextSize.menuTitle, selection: $model.textSize) {
+            ForEach(TextSize.menuOrder, id: \.self) { size in
+                Text(size.title).tag(size)
+            }
+        }
+        .pickerStyle(.menu)
     }
 }
 
@@ -186,7 +202,7 @@ struct PillView: View {
 // MARK: - Peek
 
 /// Once a day: the top story only, the way List shows an item but a step smaller
-/// (`ItemSizes.peek`), so the 4 lines reach the source. The panel
+/// (`ItemSizes.peek`, at List's text size), so the 4 lines reach the source. The panel
 /// is as tall as this view's content, so a shorter story gives a shorter peek
 /// with the buttons the same distance below it.
 struct PeekView: View {
@@ -214,7 +230,7 @@ struct PeekView: View {
 
             if let top = day.topStory ?? day.cards.first {
                 // At most 4 lines, then "…". The same room above the buttons at any length.
-                ItemRow(model: model, item: top.item, colour: top.section.mark, sizes: .peek)
+                ItemRow(model: model, item: top.item, colour: top.section.mark, panel: top.section.shades.first, sizes: .peek.scaled(model.textSize))
                     .lineLimit(4)
                     .padding(.bottom, 12)
             }
@@ -342,7 +358,12 @@ struct DayNav: View {
     }
 }
 
-/// List: the day as bulleted paragraphs under sticky section labels.
+/// List: the day as bulleted paragraphs under section labels.
+///
+/// The stack is eager, not lazy: a day is about 20 paragraphs, laid out once
+/// when it opens. A `LazyVStack` laid each paragraph out again as it scrolled
+/// into view, 10 to 18 ms a time, which dropped frames on a 60 Hz screen. The
+/// labels scroll with the text, since only a lazy stack can pin them.
 struct DailyList: View {
     @ObservedObject var model: NotchModel
     let day: Feed.Day
@@ -362,12 +383,22 @@ struct DailyList: View {
                 content.frame(maxHeight: .infinity, alignment: .top).clipped()
             }
         } else {
-            ScrollView { content }.scrollIndicators(.never)
+            ResponsiveScrollView(onPointer: { [weak model] point in model?.pointerMovedInList(point) }) { content }
         }
     }
 
+    private var text: TextSizing { TextSizing(model.textSize) }
+
     private var content: some View {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+        list
+            .coordinateSpace(name: ListItemFramesKey.space)
+            .onPreferenceChange(ListItemFramesKey.self) { frames in
+                MainActor.assumeIsolated { model.listItemFrames = frames }
+            }
+    }
+
+    private var list: some View {
+            VStack(alignment: .leading, spacing: 0) {
                 // The blog's 14.5px from the label's baseline to the top of the day's
                 // capitals: 4pt of spacing plus the fonts' own 10pt (the label's
                 // descent and the room above the day's capitals).
@@ -391,9 +422,11 @@ struct DailyList: View {
                             .foregroundStyle(Theme.muted)
                     }
                     Button { model.open(day.url) } label: {
-                        // The blog's 30px semibold, tracked -0.03em, and its 18px date
-                        Text(DayFormat.weekday(day.date)).font(Theme.body(30, .semibold)).kerning(-0.9).foregroundColor(Theme.headline)
-                            + Text("  \(DayFormat.dayMonth(day.date))").font(Theme.body(18)).foregroundColor(Theme.muted)
+                        // The blog's 30px semibold, tracked -0.03em, and its 18px
+                        // date, a step smaller with the text
+                        let weekday = text.points(30)
+                        Text(DayFormat.weekday(day.date)).font(Theme.body(weekday, .semibold)).kerning(-0.03 * weekday).foregroundColor(Theme.headline)
+                            + Text("  \(DayFormat.dayMonth(day.date))").font(Theme.body(text.points(18))).foregroundColor(Theme.muted)
                     }
                     .buttonStyle(.plain)
                     .help("Open on the blog")
@@ -403,12 +436,12 @@ struct DailyList: View {
                 ForEach(day.sections) { section in
                     Section {
                         // IDs must be unique across the whole stack, not just the section,
-                        // or the lazy stack draws only one of two rows that share one.
+                        // or SwiftUI draws only one of two rows that share one.
                         ForEach(section.items.indices.map { ("\(section.heading)-\($0)", section.items[$0]) }, id: \.0) { _, item in
                             // 32pt between posts, and 45pt from a post to the
                             // next section's label, as on the blog
-                            ItemRow(model: model, item: item, colour: section.mark)
-                                .padding(.bottom, 32)
+                            ItemRow(model: model, item: item, colour: section.mark, panel: section.shades.first, sizes: .list.scaled(model.textSize))
+                                .padding(.bottom, text.spacing(32))
                         }
                     } header: {
                         Text(section.heading.uppercased()).kerning(0.6)
@@ -417,7 +450,6 @@ struct DailyList: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 13)
                             .padding(.bottom, 14)
-                            .background(Color.black)
                     }
                 }
             }
@@ -426,22 +458,170 @@ struct DailyList: View {
     }
 }
 
-/// One item in List: stories are bulleted paragraphs, while prompts use a
-/// contained Prompt Block (gist + @author lead as the bullet, full prompt inside
-/// a bordered surface with the Copy prompt pill inline on 1-line prompts and
-/// bottom-right on longer prompts).
+/// A vertical scroller for SwiftUI content that scrolls the way other Mac apps
+/// do. SwiftUI's own `ScrollView` opts out of AppKit's responsive scrolling
+/// (`isCompatibleWithResponsiveScrolling` is false for it), so it moves with
+/// each scroll event as it arrives instead of in step with the display, and
+/// the List judders a little next to Messages. This is a plain `NSScrollView`,
+/// which keeps responsive scrolling, with the content hosted inside it.
+///
+/// `onPointer` hears where the pointer is over the content, from AppKit rather
+/// than SwiftUI's hover, which a rebuild ends under a resting pointer: as it
+/// moves, and as the content scrolls under it. Nil once it's off the List.
+struct ResponsiveScrollView<Content: View>: NSViewRepresentable {
+    let content: Content
+    var onPointer: ((CGPoint?) -> Void)?
+
+    init(onPointer: ((CGPoint?) -> Void)? = nil, @ViewBuilder content: () -> Content) {
+        self.onPointer = onPointer
+        self.content = content()
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.contentView = FlippedClipView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
+        scroll.horizontalScrollElasticity = .none
+        scroll.automaticallyAdjustsContentInsets = false
+
+        let host = FirstMouseHostingView(rootView: AnyView(EmptyView()))
+        host.sizingOptions = [.intrinsicContentSize]
+        host.translatesAutoresizingMaskIntoConstraints = false
+        let document = FlippedView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(host)
+        scroll.documentView = document
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            host.topAnchor.constraint(equalTo: document.topAnchor),
+            host.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+        ])
+
+        host.onPointer = onPointer
+        // The content is laid out at the scroller's width, so its height is
+        // right for that width. Follow the width when the panel resizes.
+        scroll.contentView.postsFrameChangedNotifications = true
+        // Scrolling moves the content under a resting pointer
+        scroll.contentView.postsBoundsChangedNotifications = onPointer != nil
+        context.coordinator.observe(scroll)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.content = AnyView(content.environment(\.self, context.environment))
+        context.coordinator.update(scroll)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor
+    final class Coordinator {
+        var content = AnyView(EmptyView())
+        private var observer: NSObjectProtocol?
+        private var scrollObserver: NSObjectProtocol?
+
+        func observe(_ scroll: NSScrollView) {
+            observer = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: .main
+            ) { [weak self, weak scroll] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let scroll else { return }
+                    self.update(scroll)
+                }
+            }
+            guard scroll.contentView.postsBoundsChangedNotifications else { return }
+            scrollObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main
+            ) { [weak scroll] _ in
+                MainActor.assumeIsolated {
+                    (scroll?.documentView?.subviews.first as? FirstMouseHostingView<AnyView>)?.reportPointer()
+                }
+            }
+        }
+
+        func update(_ scroll: NSScrollView) {
+            guard let host = scroll.documentView?.subviews.first as? FirstMouseHostingView<AnyView> else { return }
+            let width = scroll.contentView.bounds.width
+            host.rootView = AnyView(content.frame(width: max(width, 1)))
+        }
+
+        deinit {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+        }
+    }
+}
+
+/// Lays the scrolled content out from the top, as SwiftUI's `ScrollView` does.
+final class FlippedClipView: NSClipView {
+    override var isFlipped: Bool { true }
+}
+
+/// The scrolled document: a plain view around the hosted content. It must be
+/// plain: `NSHostingView` overrides `scrollWheel(with:)`, and with it as the
+/// document view AppKit turns responsive scrolling off again.
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// One item in List: stories are bulleted paragraphs; a prompt is its summary
+/// and @handle as the bullet, then the prompt, without quotes, on a panel of
+/// the section's dark colour under a "Prompt" header with a Copy icon.
+/// In List (not the peek), a Copy icon follows the item's last link while the
+/// pointer is on the item: it copies the whole post, a prompt's included.
 struct ItemRow: View {
     @ObservedObject var model: NotchModel
     let item: Feed.Item
     let colour: String
+    /// The section's base shade, darkened as the blog does in dark mode, behind a
+    /// prompt: the colour of the section's first poster in Cards.
+    var panel: String? = nil
     var sizes: ItemSizes = .list
 
     var body: some View {
-        if item.isPrompt {
-            promptBlock
-        } else {
-            storyRow
+        Group {
+            if item.isPrompt {
+                promptBlock
+            } else {
+                storyRow
+            }
         }
+        .background {
+            if sizes.copiesOnHover {
+                // Where the item is, so the pointer can be matched to it
+                GeometryReader { proxy in
+                    Color.clear.preference(key: ListItemFramesKey.self, value: [item.title: proxy.frame(in: .named(ListItemFramesKey.space))])
+                }
+            }
+        }
+        .contextMenu {
+            if sizes.copiesOnHover {
+                ItemMenu(model: model, item: item)
+                Divider()
+            }
+            NotchMenu(model: model)
+        }
+        // Dragged out, it stays where it is, faded, as Finder leaves an icon.
+        .opacity(model.draggedItem == item ? DragOutLook.sourceOpacity : 1)
+        .animation(.easeOut(duration: 0.15), value: model.draggedItem == item)
+        .simultaneousGesture(dragOut)
+    }
+
+    /// Past a few points of movement, in any direction, the row leaves the
+    /// notch as a drag (List doesn't page with the mouse). A click still opens
+    /// the story: the drag never starts without movement. Once the drag starts,
+    /// the mouse-up goes to it, not to the row, so it doesn't open anything.
+    private var dragOut: some Gesture {
+        DragGesture(minimumDistance: DragIntent.slop)
+            .onChanged { _ in
+                guard model.draggedItem == nil, let card = model.cards.first(where: { $0.item == item }) else { return }
+                model.beginDragOut(card, from: "list")
+            }
     }
 
     private var storyRow: some View {
@@ -450,132 +630,320 @@ struct ItemRow: View {
                 .fill(Theme.dark(colour))
                 .frame(width: 6, height: 6)
                 .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + sizes.bulletLift }
-            Text(paragraph)
-                .tint(Theme.muted)
-                .lineSpacing(sizes.lineSpacing)
-                .fixedSize(horizontal: false, vertical: true)
+            withPostCopy(storyRuns, lineSpacing: sizes.lineSpacing)
         }
         .contentShape(Rectangle())
         .onTapGesture { model.open(item.url) }
     }
 
     private var promptBlock: some View {
-        let isInline = CardLayout.isInlineListPrompt(item)
-        return VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Circle()
                     .fill(Theme.dark(colour))
                     .frame(width: 6, height: 6)
                     .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + sizes.bulletLift }
-                Text(promptGistHeader)
-                    .tint(Theme.muted)
-                    .lineSpacing(sizes.promptLineSpacing)
-                    .fixedSize(horizontal: false, vertical: true)
+                withPostCopy(promptHeaderRuns, lineSpacing: sizes.promptLineSpacing)
             }
             .contentShape(Rectangle())
             .onTapGesture { model.open(item.url) }
 
-            Group {
-                if isInline {
-                    HStack(alignment: .center, spacing: 12) {
-                        promptCopyText
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        listCopyPill
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                } else {
-                    VStack(alignment: .leading, spacing: 10) {
-                        promptCopyText
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        HStack {
-                            Spacer(minLength: 8)
-                            listCopyPill
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                }
-            }
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.segmentBackground))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 1))
-            .padding(.leading, 16)
+            promptPanel
+                .padding(.leading, 16)
         }
     }
 
-    private var promptGistHeader: AttributedString {
-        var text = styled(item.gist ?? "", font: Theme.body(sizes.promptGist, .medium), code: .system(size: sizes.promptCode, design: .monospaced))
-        text.foregroundColor = Theme.headline
-        var source = AttributedString(text.characters.isEmpty ? "@\(item.handle)\u{00A0}↗" : "  @\(item.handle)\u{00A0}↗")
-        source.font = Theme.body(sizes.source)
-        source.foregroundColor = Theme.muted
-        text += source
-        text += links
-        return text
+    /// The item's paragraph, ending in the post's Copy icon in List. Room for
+    /// the icon is kept at the end of the last line whether it shows or not
+    /// (a clear "M" tied to the last word by a no-break space), so nothing
+    /// moves when it comes and goes. SwiftUI can't draw a button inside a
+    /// `Text`, so the icon is laid over that room, which Core Text finds.
+    @ViewBuilder
+    private func withPostCopy(_ runs: Runs, lineSpacing: CGFloat) -> some View {
+        if sizes.copiesOnHover, let column = sizes.column {
+            let slotted = runs.withCopySlot(size: sizes.source)
+            let width = column
+            let place = slotted.measure.place(ofCharacterAt: slotted.slot, width: width)
+            Text(slotted.text)
+                .tint(Theme.muted)
+                .lineSpacing(lineSpacing)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: width, alignment: .leading)
+                .accessibilityLabel(Text(runs.text))
+                .accessibilityAction(named: "Copy") { model.copyPost(item) }
+                .overlay(alignment: Alignment(horizontal: .leading, vertical: .lastTextBaseline)) {
+                    if let place {
+                        postCopyIcon
+                            // Level with the last line's lowercase letters, centred on the room kept for it
+                            .alignmentGuide(.lastTextBaseline) { d in d[VerticalAlignment.center] + sizes.source * 0.3 }
+                            .offset(x: (place.minX + place.maxX) / 2 - Self.iconTarget / 2)
+                    }
+                }
+        } else {
+            Text(runs.text)
+                .tint(Theme.muted)
+                .lineSpacing(lineSpacing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
-    private var promptCopyText: some View {
-        Text(styled("“\(item.title)”",
-                    font: Theme.body(sizes.prompt, .regular),
-                    code: .system(size: sizes.promptCode, design: .monospaced)))
-            .foregroundStyle(Theme.gist)
-            .lineSpacing(sizes.promptLineSpacing)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var listCopyPill: some View {
-        let copied = model.copiedPrompt == item.title
-        return Button { model.copyPrompt(item.title) } label: {
-            HStack(spacing: 5) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: sizes.pillIcon, weight: .semibold))
-                Text(copied ? "Copied" : "Copy prompt")
-                    .font(Theme.body(sizes.pillText, .semibold))
-            }
-            .foregroundStyle(copied ? Theme.copiedGreen : Theme.headline)
-            .padding(.horizontal, 10)
-            .frame(height: sizes.pillHeight)
-            .background(Capsule().fill(copied ? Theme.copiedGreen.opacity(0.14) : Theme.segmentOn))
-            .overlay(Capsule().stroke(copied ? Theme.copiedGreen.opacity(0.45) : Theme.border, lineWidth: 1))
-            .contentShape(Capsule())
+    /// The post's Copy icon: shown while the pointer is on the item (or it has
+    /// just copied), muted like the @handle. It turns into a green tick for 2
+    /// seconds; a click on it copies rather than opening the post.
+    private var postCopyIcon: some View {
+        let copied = model.isCopied(item, .post)
+        let shown = copied || model.hoveredItem == item.title
+        return Button { model.copyPost(item) } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: sizes.copyIcon, weight: copied ? .bold : .medium))
+                .foregroundStyle(copied ? Theme.copiedGreen : Theme.muted)
+                .frame(width: Self.iconTarget, height: Self.iconTarget)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(copied ? "Copied" : "Copy prompt")
+        .dragsOut(item, text: item.copyText, model: model, from: "list copy icon")
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .help(copied ? "Copied" : "Copy, or drag it out")
+        .accessibilityHidden(true)
+    }
+
+    /// The prompt on a borderless panel in the section's dark colour, as the
+    /// prompt card sits on it. A header strip runs across its top: "Prompt",
+    /// and the Copy icon, which copies just the prompt, as code blocks in
+    /// ChatGPT and Claude do. A long prompt folds at 7 lines.
+    private var promptPanel: some View {
+        // No quotes: the panel marks where the prompt starts and ends, as a
+        // code block does. (The card, with no box, keeps them.)
+        let prompt = item.title
+        let size = sizes.prompt, spacing = sizes.promptLineSpacing
+        // The panel's column, less its padding
+        let width = sizes.column.map { $0 - 2 * Self.panelInset }
+        let isLong = width.map { WrapWidths.lineCount(prompt, size: size, width: $0) > PromptType.maxLines } ?? false
+        let isOpen = model.openListPrompts.contains(item.title)
+        let text = Text(styled(prompt, font: Theme.body(size), code: .system(size: sizes.promptCode, design: .monospaced)))
+            .foregroundStyle(Theme.gist)
+            .lineSpacing(spacing)
+            .fixedSize(horizontal: false, vertical: true)
+        return VStack(alignment: .leading, spacing: 0) {
+            promptHeader
+            VStack(alignment: .leading, spacing: 0) {
+                if isLong, let width {
+                    Group {
+                        if isOpen {
+                            text
+                        } else {
+                            // Down to the last line shown's descenders, as on the card
+                            let lines = CGFloat(WrapWidths.linesShown(prompt, size: size, width: width, limit: PromptType.maxLines))
+                            text
+                                .frame(height: ceil(lines * WrapWidths.naturalLineHeight(size: size) + (lines - 0.5) * spacing), alignment: .top)
+                                .clipped()
+                                .mask(
+                                    VStack(spacing: 0) {
+                                        Color.black
+                                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                            .frame(height: 40)
+                                    }
+                                )
+                        }
+                    }
+                    .frame(width: width, alignment: .leading)
+                    Button { model.toggleListPrompt(item.title) } label: {
+                        Text(isOpen ? "Show less" : "Show full prompt")
+                            .font(Theme.body(13, .semibold))
+                            .foregroundStyle(Color(RGB(hex: colour).withLightness(0.82, chromaScale: 1.15)))
+                            .frame(height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isOpen ? "Fold the prompt" : "Show the whole prompt")
+                    .padding(.top, 4)
+                    .padding(.bottom, -6)
+                } else {
+                    text
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, Self.panelInset)
+            .padding(.top, 9)
+            .padding(.bottom, 10)
+        }
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.dark(panel ?? colour)))
+    }
+
+    /// "Prompt" and the Copy icon, on a 32pt strip with a hairline under it.
+    private var promptHeader: some View {
+        HStack(spacing: 0) {
+            Text("Prompt")
+                .font(Theme.body(12))
+                .foregroundStyle(Theme.muted)
+            Spacer(minLength: 8)
+            promptCopyIcon
+        }
+        .padding(.leading, Self.panelInset)
+        .padding(.trailing, 1)
+        .frame(height: 32)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+        }
+    }
+
+    /// Copy prompt: a small icon, muted like the @handle, that turns into a
+    /// green tick for 2 seconds.
+    private var promptCopyIcon: some View {
+        let copied = model.isCopied(item, .prompt)
+        return Button { model.copyPrompt(item) } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: sizes.copyIcon, weight: copied ? .bold : .medium))
+                .foregroundStyle(copied ? Theme.copiedGreen : Theme.muted)
+                .frame(width: Self.iconTarget, height: Self.iconTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .dragsOut(item, text: item.promptText, model: model, from: "list prompt copy icon")
+        .help(copied ? "Copied" : "Copy prompt, or drag it out")
         .accessibilityLabel(copied ? "Copied" : "Copy prompt")
     }
 
-    /// The links after the handle, an em space apart, with no dots. The spaces
-    /// inside a link don't break, so a link moves to the next line whole.
-    private var links: AttributedString {
-        var text = AttributedString()
-        for extra in item.extras {
-            var gap = AttributedString("\u{2003}")
-            gap.font = Theme.body(sizes.source)
-            var link = AttributedString("\(extra.label) ↗".replacingOccurrences(of: " ", with: "\u{00A0}"))
-            link.font = Theme.body(sizes.source)
-            link.link = extra.url
-            text += gap + link
-        }
-        return text
+    private static let panelInset: CGFloat = 14
+    private static let iconTarget: CGFloat = 30
+
+    /// The prompt's summary, semibold and tracked like a story's headline, then
+    /// "@handle ↗" and the links.
+    private var promptHeaderRuns: Runs {
+        var runs = Runs()
+        runs.add(item.gist ?? "", size: sizes.promptGist, weight: .semibold, codeSize: sizes.promptCode, kerning: -0.008 * sizes.promptGist, colour: Theme.headline)
+        runs.add(runs.isEmpty ? "@\(item.handle)\u{00A0}↗" : "  @\(item.handle)\u{00A0}↗", size: sizes.source, colour: Theme.muted)
+        addLinks(to: &runs)
+        return runs
     }
 
-    private var paragraph: AttributedString {
-        // The headline is the gist's own font at semibold, tracked -0.008em as on
-        // the blog. (It was Helvetica Bold beside a system-font gist.)
-        var text = styled(item.title, font: Theme.body(sizes.text, .semibold), code: .system(size: sizes.code, weight: .bold, design: .monospaced))
-        text.kern = -0.008 * sizes.text
-        text.foregroundColor = Theme.headline
+    /// The headline (the gist's own font at semibold, tracked -0.008em as on the
+    /// blog), the gist, then "@handle" and the links.
+    private var storyRuns: Runs {
+        var runs = Runs()
+        runs.add(item.title, size: sizes.text, weight: .semibold, codeSize: sizes.code, kerning: -0.008 * sizes.text, colour: Theme.headline)
         if let gist = item.gist {
-            var run = styled(" " + gist, font: Theme.body(sizes.text), code: .system(size: sizes.code, design: .monospaced))
-            run.foregroundColor = Theme.gist
+            runs.add(" " + gist, size: sizes.text, codeSize: sizes.code, colour: Theme.gist)
+        }
+        runs.add("  @\(item.handle)", size: sizes.source, colour: Theme.muted)
+        addLinks(to: &runs)
+        return runs
+    }
+
+    /// The links after the handle, an em space apart, with no dots. A link
+    /// doesn't break at its spaces or hyphens ("hand-off"), so it moves to the
+    /// next line whole.
+    private func addLinks(to runs: inout Runs) {
+        for extra in item.extras {
+            runs.add("\u{2003}", size: sizes.source)
+            let label = "\(extra.label) ↗"
+                .replacingOccurrences(of: " ", with: "\u{00A0}")
+                .replacingOccurrences(of: "-", with: "-\u{2060}")
+            runs.add(label, size: sizes.source, link: extra.url)
+        }
+    }
+}
+
+/// An item's paragraph as runs of text, kept twice over: as the attributed
+/// string a `Text` draws, and as the same runs in Core Text fonts, to find
+/// where a character lands (`TextRuns`).
+struct Runs {
+    private(set) var text = AttributedString()
+    private var measured: [(text: String, font: CTFont, kerning: Double)] = []
+
+    var isEmpty: Bool { text.characters.isEmpty }
+
+    /// `text` in the system font at `size` and `weight`, with `backticks` in
+    /// the monospaced font at `codeSize` (bold if `weight` is).
+    mutating func add(_ string: String, size: CGFloat, weight: Font.Weight = .regular, codeSize: CGFloat? = nil,
+                      kerning: CGFloat = 0, colour: Color? = nil, link: URL? = nil) {
+        let codeWeight: Font.Weight = weight == .regular ? .regular : .bold
+        let spans = codeSize == nil ? [(text: string, isCode: false)] : CodeSpans.split(string)
+        for span in spans where !span.text.isEmpty {
+            var run = AttributedString(span.text)
+            if span.isCode, let codeSize {
+                run.font = .system(size: codeSize, weight: codeWeight, design: .monospaced)
+                measured.append((span.text, NSFont.monospacedSystemFont(ofSize: codeSize, weight: Self.nsWeight(codeWeight)), kerning))
+            } else {
+                run.font = Theme.body(size, weight)
+                measured.append((span.text, NSFont.systemFont(ofSize: size, weight: Self.nsWeight(weight)), kerning))
+            }
+            if kerning != 0 { run.kern = kerning }
+            if let colour { run.foregroundColor = colour }
+            if let link { run.link = link }
             text += run
         }
-        var source = AttributedString("  @\(item.handle)")
-        source.font = Theme.body(sizes.source)
-        source.foregroundColor = Theme.muted
-        text += source
-        text += links
-        return text
+    }
+
+    /// These runs with room for a Copy icon at the end: a no-break space and a
+    /// clear "M" in the @handle's size, and where the "M" is, in UTF-16.
+    func withCopySlot(size: CGFloat) -> (text: AttributedString, measure: TextRuns, slot: Int) {
+        var copy = self
+        let slot = measured.reduce(0) { $0 + ($1.text as NSString).length } + 1
+        copy.add("\u{00A0}", size: size, kerning: 6)
+        copy.add("M", size: size, kerning: 2, colour: .clear)
+        return (copy.text, TextRuns(copy.measured), slot)
+    }
+
+    private static func nsWeight(_ weight: Font.Weight) -> NSFont.Weight {
+        switch weight {
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        default: .regular
+        }
+    }
+}
+
+/// Where each List item is, by its title, in the List's own coordinates
+/// (`space`), so the pointer can be matched to the item under it.
+struct ListItemFramesKey: PreferenceKey {
+    static let space = "list"
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+/// Right-click on an item: open it, copy it whole, (a prompt) copy just the
+/// prompt, copy its link, or share it. The app's own menu follows.
+struct ItemMenu: View {
+    @ObservedObject var model: NotchModel
+    let item: Feed.Item
+
+    var body: some View {
+        Button("Open post") { model.open(item.url) }
+        Button("Copy") { model.copyPost(item) }
+        if item.isPrompt {
+            Button("Copy prompt") { model.copyPrompt(item) }
+        }
+        Button("Copy link") { model.copyLink(item) }
+        Divider()
+        ShareMenu(text: item.copyText)
+    }
+}
+
+/// The Mac's own Share submenu (Messages, Mail, AirDrop, Notes…), as in
+/// Safari's and Finder's right-click menus. It shares what Copy copies, as one
+/// text with the link at its end, like the blog's Share on a phone. SwiftUI's
+/// ShareLink shows as a plain item in a menu, with no submenu, so the services
+/// are listed here. They're looked up only when the menu opens.
+struct ShareMenu: View {
+    let text: String
+
+    var body: some View {
+        Menu("Share") {
+            let services = NSSharingService.sharingServices(forItems: [text])
+            let _ = DebugHooks.log("share menu: \(services.map(\.title).joined(separator: " | "))")
+            ForEach(Array(services.enumerated()), id: \.offset) { _, service in
+                Button {
+                    service.perform(withItems: [text])
+                } label: {
+                    Label { Text(service.title) } icon: { Image(nsImage: service.image) }
+                }
+            }
+        }
     }
 }
 
@@ -590,28 +958,57 @@ struct ItemSizes {
     let code: CGFloat
     /// How far the bullet's bottom edge sits above the first line's baseline
     let bulletLift: CGFloat
-    /// A prompt's lead-in line, the prompt in its box, and `code` in either
+    /// A prompt's lead-in line, the prompt on its panel, and `code` in either
     let promptGist: CGFloat
     let prompt: CGFloat
     let promptCode: CGFloat
     let promptLineSpacing: CGFloat
-    /// The Copy prompt pill
-    let pillHeight: CGFloat
-    let pillText: CGFloat
-    let pillIcon: CGFloat
+    /// The text column's width (the prompt panel's too), to fold a long prompt
+    /// at 7 lines and place the Copy icons. Nil where neither happens (the
+    /// peek stops at 4 lines anyway).
+    let column: CGFloat?
+    /// The Copy icons
+    let copyIcon: CGFloat
+    /// List: a Copy icon follows the item while the pointer is on it, and
+    /// right-click offers Copy. Not in the peek, a glance.
+    var copiesOnHover: Bool { column != nil }
 
     /// List: the blog's List, point for pixel. 16px text on 25.6px lines in the
     /// same 616-wide column, so a line holds about 75 characters as it does there;
-    /// 14px sources; prompts at 16 and 15px with a 30px Copy pill.
+    /// 14px sources; prompts at 16 and 15px, on a panel as wide as the text
+    /// column.
     static let list = ItemSizes(text: 16, lineSpacing: 6.5, source: 14, code: 14.5, bulletLift: 4,
                                 promptGist: 16, prompt: 15, promptCode: 14, promptLineSpacing: 5.5,
-                                pillHeight: 30, pillText: 13, pillIcon: 12)
+                                column: 616, copyIcon: 13)
 
     /// The peek: a glance of at most 4 lines in a narrower panel, so it stays a
     /// step smaller.
     static let peek = ItemSizes(text: 14, lineSpacing: 5, source: 12, code: 13, bulletLift: 3,
                                 promptGist: 13.5, prompt: 13.5, promptCode: 12.5, promptLineSpacing: 4.5,
-                                pillHeight: 26, pillText: 11.5, pillIcon: 10.5)
+                                column: nil, copyIcon: 11.5)
+
+    /// These sizes at a text size: the type and its spacing step down together,
+    /// in the same column.
+    func scaled(_ size: TextSize) -> ItemSizes {
+        let t = TextSizing(size)
+        return ItemSizes(text: t.points(text), lineSpacing: t.spacing(lineSpacing), source: t.points(source), code: t.points(code),
+                         bulletLift: t.spacing(bulletLift), promptGist: t.points(promptGist), prompt: t.points(prompt),
+                         promptCode: t.points(promptCode), promptLineSpacing: t.spacing(promptLineSpacing),
+                         column: column, copyIcon: t.points(copyIcon))
+    }
+}
+
+/// `TextSize` in points, for the views.
+struct TextSizing {
+    let size: TextSize
+
+    init(_ size: TextSize) { self.size = size }
+
+    /// Type set at `large` points at Large.
+    func points(_ large: CGFloat) -> CGFloat { CGFloat(size.points(Double(large))) }
+
+    /// A gap or line spacing that goes with that type.
+    func spacing(_ large: CGFloat) -> CGFloat { CGFloat(size.spacing(Double(large))) }
 }
 
 /// Text with `backticks` shown as code, the one formatting Daily allows.
@@ -827,8 +1224,13 @@ struct Poster: View {
     }
 
     @State private var drag: DragState = .idle
+    /// What this press has turned out to be: a click, paging, or a drag out.
+    @State private var intent: DragIntent = .press
     @State private var dragToken = 0
     @State private var promptFrame: CGRect = .zero
+    /// `model.dragOutCount` when the press began: if it has moved by the time
+    /// the press ends, the press was a drag out from the Copy icon, not a click.
+    @State private var dragOutsAtPress = 0
     @GestureState private var isGestureActive = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -875,9 +1277,16 @@ struct Poster: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(card.poster)))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
+        .contextMenu {
+            ItemMenu(model: model, item: card.item)
+            Divider()
+            NotchMenu(model: model)
+        }
         .coordinateSpace(name: "poster")
         .onPreferenceChange(PromptFrameKey.self) { promptFrame = $0 }
         .offset(y: drag.offset)
+        .opacity(model.draggedItem == card.item ? DragOutLook.sourceOpacity : 1)
+        .animation(.easeOut(duration: 0.15), value: model.draggedItem == card.item)
         // With the sheet up, only its own buttons and scrolling take input: no
         // click through to the post, no dragging the card from under it.
         .gesture(pressOrDrag, including: model.isPromptSheetOpen ? .subviews : .all)
@@ -1062,7 +1471,7 @@ struct Poster: View {
     /// and a full-width Copy prompt button at the foot.
     private func promptSheet(ink: Color) -> some View {
         let size: CGFloat = 15
-        let copied = model.copiedPrompt == card.item.title
+        let copied = model.isCopied(card.item, .prompt)
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("PROMPT")
@@ -1088,7 +1497,7 @@ struct Poster: View {
             sheetText(ink: ink, size: size)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-            Button { model.copyPrompt(card.item.title) } label: {
+            Button { model.copyPrompt(card.item) } label: {
                 HStack(spacing: 7) {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 12, weight: .semibold))
@@ -1147,18 +1556,27 @@ struct Poster: View {
         .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.76))
     }
 
+    /// A story's "@handle  link ↗" row, with its Copy icon at the end, as on
+    /// a prompt card.
     private func sourceRow(ink: Color) -> some View {
-        attributionLinks(ink: ink)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 6)
+        HStack(alignment: .center, spacing: 12) {
+            attributionLinks(ink: ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            copyButton(ink: ink)
+        }
+        .padding(.top, 6)
     }
 
-    /// Icon only, at the end of the handle's row: on a prompt card there's one
-    /// thing to copy. A tick for 2 seconds once copied, as on the blog's Cards.
-    /// Its 30pt target reaches past the row, so it doesn't push the row apart.
+    /// Icon only, at the end of the handle's row, always shown. On a story card
+    /// it copies the story (Copy); on a prompt card, the prompt (Copy prompt),
+    /// the one thing worth taking from it. A tick for 2 seconds once copied, as
+    /// on the blog's Cards. Its 30pt target reaches past the row, so it doesn't
+    /// push the row apart.
     private func copyButton(ink: Color) -> some View {
-        let copied = model.copiedPrompt == card.item.title
-        return Button { model.copyPrompt(card.item.title) } label: {
+        let isPrompt = card.item.isPrompt
+        let label = isPrompt ? "Copy prompt" : "Copy"
+        let copied = model.isCopied(card.item, isPrompt ? .prompt : .post)
+        return Button { isPrompt ? model.copyPrompt(card.item) : model.copyPost(card.item) } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 13, weight: copied ? .bold : .medium))
                 .foregroundStyle(ink.opacity(0.85))
@@ -1166,37 +1584,66 @@ struct Poster: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .dragsOut(card.item, text: card.item.copyIconText(in: .cards), model: model, from: "cards copy icon")
         .padding(.vertical, -7)
         .padding(.trailing, -7)
-        .help(copied ? "Copied" : "Copy prompt")
-        .accessibilityLabel(copied ? "Copied" : "Copy prompt")
+        .help(copied ? "Copied" : "\(label), or drag it out")
+        .accessibilityLabel(copied ? "Copied" : label)
     }
 
     /// A click opens the post. A drag moves the poster with the mouse, as on the
     /// blog: up for the next card, down for the one before. Let go past a sixth
     /// of the poster, or flick it, and it moves one card; short of that it
     /// springs back. Trackpad swipes are scroll events, handled by NotchController.
-    /// The poster's own links and Copy button are buttons, which take their
-    /// clicks first.
+    /// A drag sideways, or one that carries the poster past the panel's edge,
+    /// takes the card out of the notch instead (`DragIntent`): into Notes, Mail,
+    /// Slack or Finder. The poster's own links and Copy button are buttons,
+    /// which take their clicks first.
     private var pressOrDrag: some Gesture {
         DragGesture(minimumDistance: 0)
             .updating($isGestureActive) { _, active, _ in active = true }
             .onChanged { value in
+                // Out of the notch already: the drag session has the mouse now,
+                // and the poster stays at rest whatever SwiftUI still reports.
+                guard !model.isDraggingOut else { return }
                 let dy = value.translation.height
                 if case .idle = drag {
                     dragToken += 1
+                    intent = .press
+                    dragOutsAtPress = model.dragOutCount
                 }
-                if case .dragging = drag {
-                    // Already dragging: keep following the pointer.
-                } else if abs(dy) < 6, abs(value.translation.width) < 6 {
+                guard intent != .dragOut else { return }
+                intent = DragIntent.of(dx: value.translation.width, dy: dy,
+                                       isOutsidePanel: !model.isPointerOverPanel(),
+                                       pages: true, current: intent)
+                switch intent {
+                case .press:
                     drag = .pressing
                     return
+                case .dragOut:
+                    // Sideways, or carried down past the panel's edge: the card
+                    // leaves as a drag, and the poster settles back where it was.
+                    if model.beginDragOut(card, from: "cards") {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 1)) { drag = .idle }
+                    } else {
+                        intent = .page
+                    }
+                    return
+                case .page:
+                    break
                 }
                 // Past the first or last card there's nowhere to go: it gives a little, then stops.
                 let canMove = dy < 0 ? model.cardIndex < model.cards.count - 1 : model.cardIndex > 0
                 drag = .dragging(canMove ? dy : dy / 4)
             }
             .onEnded { value in
+                // Taken out of the notch, by the poster or its Copy icon: the
+                // drop or cancel is the drag session's, and it isn't a click.
+                if intent == .dragOut || model.isDraggingOut || model.dragOutCount != dragOutsAtPress {
+                    intent = .press
+                    drag = .idle
+                    return
+                }
                 guard case .dragging(let offset) = drag else {
                     drag = .idle
                     // A click on the prompt reads it rather than leaving for X.
@@ -1217,6 +1664,12 @@ struct Poster: View {
                 }
             }
     }
+}
+
+/// How a story or prompt looks while it's being dragged out of the notch.
+enum DragOutLook {
+    /// The item left behind, faded, so it's clear which one is on its way out.
+    static let sourceOpacity = 0.45
 }
 
 private struct PromptFrameKey: PreferenceKey {
@@ -1275,5 +1728,22 @@ struct WrappingRow: Layout {
             lines.append(line)
         }
         return lines
+    }
+}
+
+extension View {
+    /// A Copy icon that is also a handle: dragged past a few points, in any
+    /// direction, it takes `item` out of the notch carrying `text`, what a
+    /// click on it copies. A click still copies. It takes priority over the
+    /// card's own drag, so a drag from the icon never pages.
+    func dragsOut(_ item: Feed.Item, text: String, model: NotchModel, from view: String) -> some View {
+        highPriorityGesture(
+            DragGesture(minimumDistance: DragIntent.slop)
+                .onChanged { _ in
+                    guard model.draggedItem == nil || model.draggedItem == item,
+                          let card = model.cards.first(where: { $0.item == item }) else { return }
+                    model.beginDragOut(card, text: text, from: view)
+                }
+        )
     }
 }
