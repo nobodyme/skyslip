@@ -167,7 +167,11 @@ final class NotchController {
             .removeDuplicates()
             .sink { [weak self] phase in self?.updateMonitors(for: phase) }
             .store(in: &cancellables)
+        // The menu bar icon shows only the unread count: the other changes to
+        // the state (every card, day and mode) leave its title alone.
         model.$state
+            .map { $0.isUnread ? $0.feed?.latest.count ?? 0 : 0 }
+            .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.statusItem.update() }
             .store(in: &cancellables)
