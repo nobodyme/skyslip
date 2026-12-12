@@ -62,7 +62,7 @@ scripts/debug.sh "menu:List Text Size"   # the same, with that item's submenu op
 scripts/debug.sh whats-new   # the menu's What's New in …, captured as whats-new.png
 scripts/debug.sh whats-new-seen:0.2.10   # pretend this Mac last read 0.2.10's notes (whats-new-seen:none forgets)
 scripts/debug.sh menu@300,230   # right-click that point instead: a story's own menu (Open post, Copy, Share…); it logs the Share services
-scripts/debug.sh "menu-click@120,440:API changelog"   # left-click that point (a card's "+N more"), capture the menu it opens and choose that item
+scripts/debug.sh "menu-click@236,515:Pricing"   # left-click that point (a card's "+N more"), capture the menu it opens and choose that item (↓ and Return)
 
 # Try updates from build/: DAILY_UPDATES=1 turns them on outside Applications,
 # DAILY_UPDATE_FEED_URL reads another appcast (Sparkle needs http(s), not file://),

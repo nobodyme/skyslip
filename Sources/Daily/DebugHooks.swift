@@ -23,8 +23,8 @@ import DailyCore
 /// `menu@<x>,<y>` right-clicks that point instead (points from the panel's
 /// top-left), so a story's own menu opens. `menu-click@<x>,<y>` left-clicks
 /// that point instead, for a menu a button opens (a card's "+3 more"), and
-/// with `:<item>` chooses that item: it types the item's name and presses
-/// Return, as a person can. `about` opens the About window and captures it.
+/// with `:<item>` chooses that item: it presses ↓ down to it and Return, as
+/// a person can. `about` opens the About window and captures it.
 /// `bug-url` logs the link *Report a bug…* would open, without opening it.
 ///
 ///   scripts/debug.sh check-updates | windows | quit
@@ -316,10 +316,11 @@ final class DebugHooks {
                         } else if let number = menus.first {
                             self?.capture("menu", window: number)
                         }
-                        if let choose, let panel = self?.panel {
-                            // Type-select the item, then Return chooses it.
+                        if let choose, let panel = self?.panel, let menu = self?.openMenu,
+                           let index = menu.items.firstIndex(where: { $0.title == choose }) {
+                            // ↓ to the item, then Return chooses it.
                             Self.log("menu choose \(choose)")
-                            let keys = choose.map { (UInt16(0), String($0).lowercased()) } + [(UInt16(36), "\r")]
+                            let keys = Array(repeating: (UInt16(125), "\u{F701}"), count: index + 1) + [(UInt16(36), "\r")]
                             for (index, (code, characters)) in keys.enumerated() {
                                 let timer = Timer(timeInterval: 0.08 * Double(index + 1), repeats: false) { _ in
                                     if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
