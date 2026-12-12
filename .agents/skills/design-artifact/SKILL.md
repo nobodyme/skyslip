@@ -5,13 +5,10 @@ description: How to brainstorm, suggest or compare designs for SkySlip in an art
 
 # Design artifacts
 
-## The page itself
-
-- Build the artifact as a plain HTML page published from files (`index.html` plus the `--snapshot` crops it shows). **Never use artboards**: don't start from the artifacts server's Design type or its canvas, even when its guide says to. A canvas of artboards can't do the picker, columns, case rows and URL hash described below.
-
 ## Brainstorming and suggestions
 
 - When we brainstorm a design, make an artifact that shows the before and after with options and your recommendation, then build it based on my suggestions.
+- Use an artifact, never artboards (the artifacts server's Design canvas), even if its guide suggests them.
 - When I ask for design suggestions, check how popular apps in the space do it (notch apps, menu bar apps) and include that.
 - Mockups look like the real app: render the states with `.build/debug/Daily --snapshot <dir>` rather than redrawing them.
 - Don't leave change markers (dashed outlines, highlights, strike-throughs) on all the time; put them behind a "Highlight changes" toggle that is off by default.
