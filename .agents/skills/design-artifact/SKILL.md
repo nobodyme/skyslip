@@ -5,6 +5,10 @@ description: How to brainstorm, suggest or compare designs for SkySlip in an art
 
 # Design artifacts
 
+## The page itself
+
+- Build the artifact as a plain HTML page published from files (`index.html` plus the `--snapshot` crops it shows). **Never use artboards**: don't start from the artifacts server's Design type or its canvas, even when its guide says to. A canvas of artboards can't do the picker, columns, case rows and URL hash described below.
+
 ## Brainstorming and suggestions
 
 - When we brainstorm a design, make an artifact that shows the before and after with options and your recommendation, then build it based on my suggestions.
@@ -20,6 +24,6 @@ description: How to brainstorm, suggest or compare designs for SkySlip in an art
 - Each ticked option is a column, side by side, in the order I ticked them. Unticking removes the column. With nothing ticked, show a one-line "tick cards to compare" message. Start with the original and your recommended variation ticked.
 - Cases stack vertically: when the design has several cases (short / medium / long content, light / dark, states), give each case a labelled row, so every row compares that case across all the ticked columns.
 - Each column header has the option's id, its name, and a folded "What changes" list that says everything it changes against the original.
-- Keep the ticked options in the URL hash (e.g. `#orig,n1,m3`) so a reload or a shared link reopens the same comparison.
+- Keep the ticked options in the URL hash, joined with `-` (e.g. `#orig-n1-m3`; the hash only keeps letters, digits and hyphens, so not commas), so a reload or a shared link reopens the same comparison.
 - Frames look and behave like the real thing: the app's fonts, `--snapshot` renders for the original, and live where the real one is (scroll, hover, copy). Each frame grows up to its real size, never past it, and is labelled with its % of real size. With many columns, columns keep a readable minimum width and the grid scrolls sideways.
 - New variations go into the same artifact as new options in the list. Never remove existing ones unless I ask.

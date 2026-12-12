@@ -35,13 +35,3 @@ A Mac app that shows the blog's Daily AI news in the notch.
 
 - The app is released, so work goes through `dev`: branch from the latest `dev` (local `dev` could be out of date, so pull it first). Never open a PR against `main` or push to `main`, unless I ask. This is only for this repo: the blog's repo still takes its PRs on `main`.
 - Things could be done in parallel: use a worktree unless I say otherwise.
-
-## Skills
-
-Rules for specific tasks live in `.claude/skills/<name>/SKILL.md`. Read the matching one before doing that task:
-
-- `design-artifact`: brainstorming, suggesting or comparing designs.
-- `verify-behaviour`: checking hover, popping, timers or keys in the running app.
-- `animations`: GIFs, videos and animated SVGs for the README, docs or PRs.
-- `raise-pr`: opening or updating a PR, What's New notes, cleaning up after a merge.
-- `release`: releases, merging `dev` into `main`, and hotfixes.
