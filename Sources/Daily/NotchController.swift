@@ -92,6 +92,12 @@ final class NotchController {
     private var hoverTimer: Timer?
     private var rebuildTimer: Timer?
     private var debugHooks: DebugHooks?
+    /// While the panel waits for macOS to put a new menu bar icon in the menu
+    /// bar (`waitForIcon`): the observer of the icon's window moving, and the
+    /// timer that gives up on it. Nil the rest of the time, so idle costs nothing.
+    private var iconWait: (observer: NSObjectProtocol, timer: Timer)?
+    /// The icon didn't move into the menu bar in time: place the panel without it.
+    private var gaveUpOnIcon = false
 
     init(model: NotchModel) {
         self.model = model
@@ -226,6 +232,8 @@ final class NotchController {
     }
 
     private func applyPlacement(_ placement: Placement) {
+        stopWaitingForIcon()
+        gaveUpOnIcon = false
         statusItem.setVisible(placement == .menuBar)
         reposition()
         apply(model.mode)
@@ -278,9 +286,53 @@ final class NotchController {
     /// in it by the span it's placed in, so the model learns that here, as the
     /// panel moves, rather than whenever a frame is worked out.
     private func setPanelFrame(_ frame: NSRect, display: Bool) {
+        if model.placement == .menuBar && waitForIcon() { return }
         let span = model.placement == .menuBar ? menuBarPlace()?.span : nil
         if model.menuBarSpan != span { model.menuBarSpan = span }
         panel.setFrame(frame, display: display)
+    }
+
+    /// A new menu bar icon starts below the bottom of the screen, and macOS
+    /// moves it into the menu bar about 0.1 s later. Placed under it before
+    /// then, the panel went below the screen too ("Move to Menu Bar" with the
+    /// day open). Returns true while the panel should stay where it is: it's
+    /// placed when the icon's window moves, or after 1 s without the icon,
+    /// at the right of the menu bar.
+    private func waitForIcon() -> Bool {
+        guard !gaveUpOnIcon, let window = statusItem.buttonWindow, !statusItem.isPlaced else { return false }
+        guard iconWait == nil else { return true }
+        if debugHooks != nil { DebugHooks.log("menu bar icon not placed yet at \(Int(window.frame.minX)),\(Int(window.frame.minY)); waiting for it to move") }
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.stopWaitingForIcon()
+                self.reposition()
+                if self.debugHooks != nil {
+                    DebugHooks.log("menu bar icon moved to \(Int(window.frame.minX)),\(Int(window.frame.minY)); panel=\(Int(self.panel.frame.minX)),\(Int(self.panel.frame.minY)) \(Int(self.panel.frame.width))x\(Int(self.panel.frame.height))")
+                }
+            }
+        }
+        let timer = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.debugHooks != nil { DebugHooks.log("menu bar icon still not placed after 1 s; placing without it") }
+                self.stopWaitingForIcon()
+                self.gaveUpOnIcon = true
+                self.reposition()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        iconWait = (observer, timer)
+        return true
+    }
+
+    private func stopWaitingForIcon() {
+        guard let iconWait else { return }
+        NotificationCenter.default.removeObserver(iconWait.observer)
+        iconWait.timer.invalidate()
+        self.iconWait = nil
     }
 
     private func frame(for size: CGSize) -> NSRect {
