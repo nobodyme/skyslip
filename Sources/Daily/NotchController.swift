@@ -102,6 +102,7 @@ final class NotchController {
     /// change until it has faded in at its new place (`fadeOutForPlacement`).
     /// Meanwhile `apply` leaves the panel's alpha to the fade.
     private var placementFading = false
+    private var menuObservers: [NSObjectProtocol] = []
     /// Counts the placement fades, so a fade's end that's been overtaken does nothing.
     private var placementFadeGeneration = 0
 
@@ -112,6 +113,13 @@ final class NotchController {
         hosting.sizingOptions = []
         panel.contentView = hosting
         model.canPop = { [weak panel] in panel?.isOnActiveSpace ?? false }
+        // Menus post these on the main thread; a nil queue runs them there and
+        // then, before the menu draws.
+        menuObservers = [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)].map { name, began in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak model] _ in
+                MainActor.assumeIsolated { model?.menuTracking(began: began) }
+            }
+        }
         // No mouse-moved events come during a drag: the drag says where it is.
         model.dragOutMoved = { [weak self] point in self?.passClicksOutsideShape(at: point) }
         model.hideBeforePlacementChange = { [weak self] change in

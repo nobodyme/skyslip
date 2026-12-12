@@ -128,7 +128,7 @@ final class MenuBarStatusItem: NSObject {
             menu.addItem(makeItem("Open \(DayFormat.weekday(day.date)) on the blog", action: #selector(openDayOnBlog)))
         }
         let login = makeItem("Open at login", action: #selector(toggleLoginItem))
-        login.state = LoginItem.isEnabled ? .on : .off
+        login.state = model.opensAtLogin ? .on : .off
         menu.addItem(login)
         menu.addItem(makeItem(model.movePlacementTitle, action: #selector(togglePlacement)))
         let arrows = makeItem(CardArrowKeys.menuTitle, action: #selector(swapCardArrows))
@@ -172,7 +172,7 @@ final class MenuBarStatusItem: NSObject {
 
     @objc private func refreshNow() { Task { await model.refresh() } }
     @objc private func openDayOnBlog() { if let day = model.day { model.open(day.url) } }
-    @objc private func toggleLoginItem() { LoginItem.setEnabled(!LoginItem.isEnabled) }
+    @objc private func toggleLoginItem() { model.setOpensAtLogin(!model.opensAtLogin) }
     @objc private func togglePlacement() { model.setPlacement(model.placement == .menuBar ? .notch : .menuBar) }
     @objc private func swapCardArrows() { model.cardArrowKeys = model.cardArrowKeys.swapped }
     @objc private func pickTextSize(_ item: NSMenuItem) {

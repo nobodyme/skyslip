@@ -107,6 +107,54 @@ final class NotchModel: ObservableObject {
     @Published private(set) var waitingStatus: WaitingStatus?
     /// What was just copied, for 2 seconds, so its button can show a tick.
     @Published private(set) var copied: Copied?
+    /// "Open at login", as the system has it. Asking the system takes tens of
+    /// milliseconds, so it's asked off the main thread, at launch, as a menu
+    /// opens and after a change (`refreshOpensAtLogin`), and never while the
+    /// views draw: the right-click menu's view is drawn on every change to the
+    /// model, open or not, and asking there stalled the menu under the pointer.
+    @Published private(set) var opensAtLogin = false
+    private var opensAtLoginAskedAt: TimeInterval = -.infinity
+
+    /// Asks the system again, at most once a second, without waiting for it.
+    /// A change made in System Settings shows from the next menu on.
+    func refreshOpensAtLogin() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - opensAtLoginAskedAt > 1 else { return }
+        opensAtLoginAskedAt = now
+        Task.detached(priority: .utility) { [weak self] in
+            let enabled = LoginItem.isEnabled
+            await MainActor.run { [weak self] in
+                if let self, self.opensAtLogin != enabled { self.opensAtLogin = enabled }
+            }
+        }
+    }
+
+    /// A menu of the app's is open: the right-click menu, the menu bar icon's,
+    /// "+3 more". Only one tracks at a time, and each posts its own end, so a
+    /// flag rather than a count: one missed end heals at the next menu.
+    private var isMenuOpen = false
+
+    /// A menu of the app's opened or closed (`NSMenu` tracking notifications).
+    func menuTracking(began: Bool) {
+        if !began && !isMenuOpen { DebugHooks.log("menu closed without opening") }
+        isMenuOpen = began
+        if began {
+            // Login items can change in System Settings: asked again as a menu opens.
+            refreshOpensAtLogin()
+        } else {
+            // Where the pointer went meanwhile (or nil, if the panel closed).
+            updateHoveredItem()
+        }
+    }
+
+    func setOpensAtLogin(_ enabled: Bool) {
+        LoginItem.setEnabled(enabled)
+        // Shown straight away; the system's answer corrects it if it refused.
+        opensAtLogin = enabled
+        opensAtLoginAskedAt = -.infinity
+        refreshOpensAtLogin()
+    }
+
     /// The List item under the pointer, by its title: its Copy icon shows, and
     /// ⌘C copies it. Set from where the pointer really is (`pointerMovedInList`),
     /// so it holds when the views are rebuilt.
@@ -128,7 +176,10 @@ final class NotchModel: ObservableObject {
     @Published var geometry: NotchGeometry = .preview
     /// What's new, open over the day from the right-click menu. Only while the
     /// panel is pulled down: anything that closes the panel closes it too.
-    @Published private(set) var whatsNew: WhatsNew.Sheet?
+    @Published private(set) var whatsNew: WhatsNew.Sheet? {
+        // The notes cover the List: no row under them is hovered.
+        didSet { if (oldValue == nil) != (whatsNew == nil) { updateHoveredItem() } }
+    }
     /// The notes the app ships with, read the first time they're needed, and
     /// the version they're compared against. Swapped in snapshots and tests.
     var notes: () -> WhatsNew? = { WhatsNewNotes.shipped }
@@ -608,7 +659,12 @@ final class NotchModel: ObservableObject {
     }
 
     private func updateHoveredItem() {
-        let hit = listPointer.flatMap { point in listItemFrames.first { $0.value.contains(point) }?.key }
+        // With a menu open, the pointer is on the menu, not on the rows under
+        // it: following it there redrew the panel, and with it the open menu,
+        // on every row crossed. The hover catches up when the menu closes.
+        guard !isMenuOpen else { return }
+        // Under What's New the rows are covered: none is hovered, until it closes.
+        let hit = whatsNew != nil ? nil : listPointer.flatMap { point in listItemFrames.first { $0.value.contains(point) }?.key }
         if hit != hoveredItem { hoveredItem = hit }
     }
 

@@ -114,7 +114,7 @@ struct NotchMenu: View {
         if let day = model.day {
             Button("Open \(DayFormat.weekday(day.date)) on the blog") { model.open(day.url) }
         }
-        Toggle("Open at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.setEnabled($0) }))
+        Toggle("Open at login", isOn: Binding(get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))
         Button(model.movePlacementTitle) {
             model.setPlacement(model.placement == .menuBar ? .notch : .menuBar)
         }
@@ -1073,14 +1073,28 @@ struct ItemMenu: View {
 /// Safari's and Finder's right-click menus. It shares what Copy copies, as one
 /// text with the link at its end, like the blog's Share on a phone. SwiftUI's
 /// ShareLink shows as a plain item in a menu, with no submenu, so the services
-/// are listed here. They're looked up only when the menu opens.
+/// are listed here.
 struct ShareMenu: View {
     let text: String
 
+    /// Looked up once per launch: asking the system blocks the main thread for
+    /// tens of milliseconds, and SwiftUI builds this submenu with the
+    /// right-click menu around it, so the first right-click on each story or
+    /// card opened late. They're the same for any text. A share extension
+    /// installed later shows after a relaunch.
+    private static var cachedServices: [NSSharingService]?
+
+    private static func services(for text: String) -> [NSSharingService] {
+        if let cachedServices { return cachedServices }
+        let services = NSSharingService.sharingServices(forItems: [text])
+        DebugHooks.log("share menu: \(services.map(\.title).joined(separator: " | "))")
+        cachedServices = services
+        return services
+    }
+
     var body: some View {
         Menu("Share") {
-            let services = NSSharingService.sharingServices(forItems: [text])
-            let _ = DebugHooks.log("share menu: \(services.map(\.title).joined(separator: " | "))")
+            let services = Self.services(for: text)
             ForEach(Array(services.enumerated()), id: \.offset) { _, service in
                 Button {
                     service.perform(withItems: [text])
