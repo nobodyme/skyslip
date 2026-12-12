@@ -1,4 +1,4 @@
-// node scripts/notch-demo/keyframes.mjs <svg> <out.png> [seconds,…]
+// node demo/keyframes.mjs <svg> <out.png> [seconds,…]
 // Draws the animation at a few moments in headless Chrome (at 2x) and lays
 // them out in a 3-wide grid: for looking it over and for PR before/after
 // shots. Default moments: pill, peek, List, Cards, the prompt card, its sheet.
@@ -9,7 +9,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 const [svg, out, list = "2.5,5,7.5,9.8,13.8,16.5"] = process.argv.slice(2)
-if (!svg || !out) { console.error("usage: node keyframes.mjs <svg> <out.png> [seconds,…]"); process.exit(2) }
+if (!svg || !out) { console.error("usage: node demo/keyframes.mjs <svg> <out.png> [seconds,…]"); process.exit(2) }
 const times = list.split(",").map(Number)
 const work = mkdtempSync(join(tmpdir(), "notch-keyframes-"))
 const port = 9300 + Math.floor(Math.random() * 500)

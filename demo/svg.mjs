@@ -1,4 +1,4 @@
-// node scripts/notch-demo/svg.mjs <crop dir> <feed.json> <out.svg>
+// node demo/svg.mjs <crop dir> <feed.json> <out.svg>
 // Builds the README's notch animation (docs/notch-demo.svg) as a plain SVG: an
 // animated clip for the notch, one <image> per state and a pointer, all driven
 // by SMIL <animate>, so it plays in WebKit too. (Never HTML in a <foreignObject>:

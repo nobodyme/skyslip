@@ -2,7 +2,7 @@
 # Rebuilds docs/notch-demo.svg, the animation at the top of the README, from
 # the app's own renders, so it shows what people get when they install it.
 #
-#   scripts/notch-demo/make.sh [feed]
+#   demo/make.sh [feed]
 #
 # 1. Renders the animation's frames with `Daily --snapshot <dir> --demo`, from
 #    feed.json by default: Thu 10 Dec 2026, kept here because the live feed
@@ -13,8 +13,8 @@
 #
 # Needs ffmpeg and node. Then check it on a phone, as the animations skill says.
 set -eu
-cd "$(dirname "$0")/../.."
-HERE=scripts/notch-demo
+cd "$(dirname "$0")/.."
+HERE=demo
 FEED=${1:-$HERE/feed.json}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/notch-demo.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT

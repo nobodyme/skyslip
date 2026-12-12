@@ -51,11 +51,11 @@ open build/SkySlip.app --args --reset
 
 # Re-shoot the README's notch animation (docs/notch-demo.svg) after a change to
 # how the pill, peek, List or Cards look. It renders the frames with
-# `--snapshot --demo` from one saved day (scripts/notch-demo/feed.json), crops
+# `--snapshot --demo` from one saved day (demo/feed.json), crops
 # them and builds the SMIL SVG. Needs ffmpeg and node. keyframes.mjs draws a few
 # moments of it in headless Chrome for a look, or for a PR's before and after.
-scripts/notch-demo/make.sh
-node scripts/notch-demo/keyframes.mjs docs/notch-demo.svg /tmp/keyframes.png
+demo/make.sh
+node demo/keyframes.mjs docs/notch-demo.svg /tmp/keyframes.png
 
 # Drive and capture the real running app (debug builds only, no Screen Recording needed)
 open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR="$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/live"

@@ -41,7 +41,7 @@ enum Snapshot {
         let firstPrompt = today.firstIndex { $0.item.isPrompt } ?? last
 
         // `--demo`: only the frames the README's notch animation is built from
-        // (scripts/notch-demo/make.sh), at the text size people start with: the
+        // (demo/make.sh), at the text size people start with: the
         // pill, the peek, List, every card of the day and the first prompt's sheet.
         if arguments.contains("--demo") {
             let frames: [(String, NotchModel.Mode, ViewMode, Int, Bool, Bool)] = [
