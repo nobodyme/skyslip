@@ -48,6 +48,20 @@ public struct PromptType: Equatable, Sendable {
     /// lines under a fade and "Show full prompt" opens the rest in a sheet.
     public static let maxLines = 7
 
+    /// The sizes a prompt card's headline (the item's gist) steps down
+    /// through when it's too long to leave room for the prompt, "Show full
+    /// prompt" and the @handle row: its own 18.5pt, then the story card's
+    /// smaller steps (`StoryType.smaller`).
+    public static let headlineSizes: [Double] = [18.5] + StoryType.smaller.map(\.titleSize)
+
+    /// The line counts to cut the prompt at when even the smallest headline
+    /// leaves too little room for 7 lines: shorter than it already shows
+    /// (`maxLines`, or all of it), down to 2.
+    public static func cuts(lines: Int) -> [Int] {
+        let shown = min(lines, maxLines)
+        return shown > 2 ? Array((2..<shown).reversed()) : []
+    }
+
     /// Up to 140 characters: 19pt. Up to 300: 17pt. Longer: 15pt.
     public static func of(_ prompt: String) -> PromptType {
         switch prompt.count {
