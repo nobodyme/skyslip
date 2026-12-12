@@ -212,12 +212,29 @@ final class NotchModel: ObservableObject {
         return "Move to Menu Bar"
     }
 
+    /// Hides the panel before the placement changes, then runs the change.
+    /// The views read `placement` directly, so it must change only once the
+    /// panel is out of sight (`NotchController.fadeOutForPlacement`). Unset,
+    /// as in snapshots and tests, the change is immediate.
+    var hideBeforePlacementChange: ((@escaping @MainActor () -> Void) -> Void)?
+    /// The placement asked for while the panel hides, before it's applied.
+    private var requestedPlacement: Placement?
+
     /// Saves and applies an explicit user placement choice.
     func setPlacement(_ next: Placement) {
         preferences.placement = next
-        guard placement != next else { return }
-        DebugHooks.log("placement \(placement.rawValue) -> \(next.rawValue)")
-        placement = next
+        guard (requestedPlacement ?? placement) != next else { return }
+        DebugHooks.log("placement \((requestedPlacement ?? placement).rawValue) -> \(next.rawValue)")
+        let hiding = requestedPlacement != nil
+        requestedPlacement = next
+        // Asked again while the panel hides: the change still to come applies the latest choice.
+        guard !hiding else { return }
+        let change: @MainActor () -> Void = { [weak self] in
+            guard let self, let next = self.requestedPlacement else { return }
+            self.requestedPlacement = nil
+            if self.placement != next { self.placement = next }
+        }
+        if let hideBeforePlacementChange { hideBeforePlacementChange(change) } else { change() }
     }
 
     /// Picks the starting placement at launch: honours any saved user choice;
