@@ -3,16 +3,17 @@ import AppKit
 import DailyCore
 import SwiftUI
 
-/// `Daily --snapshot <dir> [--feed <file or url>]` renders each state of the
-/// notch over a stand-in menu bar to PNGs, for checking a change (and for PR
-/// screenshots) without screen-recording permission.
+/// `Daily --snapshot <dir> [--feed <file or url>] [--demo]` renders each state
+/// of the notch over a stand-in menu bar to PNGs, for checking a change (and for
+/// PR screenshots) without screen-recording permission. `--demo` renders only
+/// the README animation's frames.
 @MainActor
 enum Snapshot {
     static func run(arguments: [String]) -> Int32 {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         guard let dir = arguments.first(where: { !$0.hasPrefix("--") }) else {
-            print("usage: Daily --snapshot <dir> [--feed <path or url>]")
+            print("usage: Daily --snapshot <dir> [--feed <path or url>] [--demo]")
             return 2
         }
         let source: URL
@@ -38,6 +39,23 @@ enum Snapshot {
         let last = today.count - 1
         let builders = today.firstIndex { $0.section.heading == "Builders" } ?? 0
         let firstPrompt = today.firstIndex { $0.item.isPrompt } ?? last
+
+        // `--demo`: only the frames the README's notch animation is built from
+        // (demo/make.sh), at the text size people start with: the
+        // pill, the peek, List, every card of the day and the first prompt's sheet.
+        if arguments.contains("--demo") {
+            let frames: [(String, NotchModel.Mode, ViewMode, Int, Bool, Bool)] = [
+                ("pill", .pill, .cards, 0, true, false),
+                ("peek", .peek, .cards, 0, true, false),
+                ("list", .expanded, .list, 0, false, false),
+            ] + today.indices.map { ("card\($0)", .expanded, .cards, $0, false, false) }
+                + [("sheet", .expanded, .cards, firstPrompt, false, true)]
+            for (name, mode, viewMode, index, unread, sheet) in frames {
+                let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, unread: unread, sheetOpen: sheet)
+                guard write(scene(model, unread: unread, count: feed.latest.count, listEnd: false), name: name, to: out) else { return 1 }
+            }
+            return 0
+        }
         let oldest = feed.days.count - 1
         let longLinks = longestLinks(feed, prompt: false)
         let longPromptLinks = longestLinks(feed, prompt: true)
