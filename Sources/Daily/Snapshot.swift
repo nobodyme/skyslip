@@ -88,21 +88,69 @@ enum Snapshot {
         prompts.append(("3f4-cards-prompt-sheet", long.feed, long.at, true, false))
         prompts.append(("3f5-cards-prompt-sheet-copied", long.feed, long.at, true, true))
 
-        let all = shots.map { ($0, feed, false) } + peeks.map { name, feed in
+        let unsized = shots.map { ($0, feed, false) } + peeks.map { name, feed in
             ((name, NotchModel.Mode.peek, ViewMode.cards, 0, 0, true, false, false, WaitingStatus?.none, Placement.notch), feed, false)
         } + prompts.map { name, feed, at, sheet, copied in
             ((name, NotchModel.Mode.expanded, ViewMode.cards, at.card, at.day, false, copied, false, WaitingStatus?.none, Placement.notch), feed, sheet)
         }
+            // List under the pointer: a story's Copy icon after its links, and a prompt's
+            + [("3a6-list-story-hover", false), ("3a7-list-prompt-hover", true)].map { name, end in
+                ((name, NotchModel.Mode.expanded, ViewMode.list, 0, 0, false, false, end, WaitingStatus?.none, Placement.notch), feed, false)
+            }
             // List with the long prompt at the List's end, folded and opened
             + ["3a4-list-prompt-long", "3a5-list-prompt-long-open"].map {
                 (($0, NotchModel.Mode.expanded, ViewMode.list, 0, long.at.day, false, false, true, WaitingStatus?.none, Placement.notch), long.feed, false)
             }
-        for ((name, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed, sheet) in all {
-            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement)
-            if name.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
+        // ⌘− at Small and ⌘+ at Large: the tip that says it's already there
+        let limits = ["3a8-list-text-smallest", "3a9-list-text-largest"].map {
+            (($0, NotchModel.Mode.expanded, ViewMode.list, 0, 0, false, false, false, WaitingStatus?.none, Placement.notch), feed, false)
+        }
+        let all = unsized + limits
+        // List and the peek at the text sizes below Large: the same shots,
+        // named "…-text-medium" and "…-text-small".
+        let sized: Set<String> = ["2-peek", "2b-peek-short-story", "2c-peek-long-story",
+                                  "3a-list", "3a2-list-prompts", "3a4-list-prompt-long", "3a5-list-prompt-long-open",
+                                  "3a6-list-story-hover", "3a7-list-prompt-hover"]
+        let runs = all.map { ($0, TextSize.large) } + [TextSize.medium, .small].flatMap { size in
+            all.filter { sized.contains($0.0.0) }.map { ($0, size) }
+        }
+        for (((baseName, mode, viewMode, index, day, unread, copied, listEnd, waiting, placement), feed, sheet), textSize) in runs {
+            let name = textSize == .large ? baseName : "\(baseName)-text-\(textSize.rawValue)"
+            // The List item under the pointer: the top story, or the last prompt
+            let hovered = baseName.hasSuffix("-hover") && viewMode == .list
+                ? (listEnd ? feed.latest.cards.last { $0.item.isPrompt } : feed.latest.topStory)?.item.title : nil
+            let limit: TextSize.Limit? = baseName.hasSuffix("-text-smallest") ? .smallest : baseName.hasSuffix("-text-largest") ? .largest : nil
+            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, hovered: hovered, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement,
+                                           textSize: limit == .smallest ? .small : textSize, textSizeLimit: limit)
+            if baseName.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
                 model.toggleListPrompt(feed.days[long.at.day].cards[long.at.card].item.title)
             }
             guard render(name, model: model, feed: feed, unread: unread, listEnd: listEnd, to: out) else { return 1 }
+        }
+
+        // Dragging a story out: the one left behind in the notch, faded, and the
+        // label that hangs under the pointer, drawn where the pointer might be
+        // on its way to another app below the notch.
+        let story = today.firstIndex { !$0.item.isPrompt } ?? 0
+        let drags: [(String, ViewMode, Int)] = [
+            ("6a-cards-drag-out", .cards, story),
+            ("6b-list-drag-out", .list, story),
+            ("6c-cards-drag-out-prompt", .cards, last),
+        ]
+        for (name, viewMode, index) in drags {
+            let model = NotchModel.preview(feed: feed, mode: .expanded, viewMode: viewMode, cardIndex: index, unread: false, draggedCard: index)
+            let size = NotchLayout.size(for: .expanded, model: model)
+            let view = ZStack(alignment: .top) {
+                Color(hex: "#3E5F91")
+                Color(hex: "#22344F").frame(height: model.geometry.notchHeight)
+                NotchRootView(model: model)
+                DragChip(card: model.cards[index])
+                    .offset(x: 150, y: size.height + 8)
+            }
+            .frame(width: 760, height: size.height + 150)
+            .environment(\.colorScheme, .dark)
+            .environment(\.isSnapshot, true)
+            guard write(view, name: name, to: out) else { return 1 }
         }
 
         // Listen: a day read aloud. The pill stays up while the notch is put away,
@@ -112,16 +160,16 @@ enum Snapshot {
         let noNotch = NotchGeometry(notchWidth: 0, notchHeight: 24)
         // name, mode, view, story (nil: the opening line), paused, placement, geometry
         let listening: [(String, NotchModel.Mode, ViewMode, Int?, Bool, Placement, NotchGeometry)] = [
-            ("6a-listen-pill", .hidden, .cards, darkInk, false, .notch, .preview),
-            ("6b-listen-pill-paused", .hidden, .cards, darkInk, true, .notch, .preview),
-            ("6c-listen-pill-no-notch", .hidden, .cards, 0, false, .notch, noNotch),
-            ("6d-listen-cards-opening", .expanded, .cards, nil, false, .notch, .preview),
-            ("6e-listen-cards-top-story", .expanded, .cards, 0, false, .notch, .preview),
-            ("6f-listen-cards-dark-ink", .expanded, .cards, darkInk, false, .notch, .preview),
-            ("6g-listen-cards-paused-last", .expanded, .cards, briefing.stories.count - 1, true, .notch, .preview),
-            ("6h-listen-list", .expanded, .list, 2, false, .notch, .preview),
-            ("6h2-listen-cards-prompt", .expanded, .cards, briefing.stories.firstIndex(where: \.isPrompt), false, .notch, .preview),
-            ("6i-listen-menubar-cards", .expanded, .cards, darkInk, false, .menuBar, .preview),
+            ("7a-listen-pill", .hidden, .cards, darkInk, false, .notch, .preview),
+            ("7b-listen-pill-paused", .hidden, .cards, darkInk, true, .notch, .preview),
+            ("7c-listen-pill-no-notch", .hidden, .cards, 0, false, .notch, noNotch),
+            ("7d-listen-cards-opening", .expanded, .cards, nil, false, .notch, .preview),
+            ("7e-listen-cards-top-story", .expanded, .cards, 0, false, .notch, .preview),
+            ("7f-listen-cards-dark-ink", .expanded, .cards, darkInk, false, .notch, .preview),
+            ("7g-listen-cards-paused-last", .expanded, .cards, briefing.stories.count - 1, true, .notch, .preview),
+            ("7h-listen-list", .expanded, .list, 2, false, .notch, .preview),
+            ("7h2-listen-cards-prompt", .expanded, .cards, briefing.stories.firstIndex(where: \.isPrompt), false, .notch, .preview),
+            ("7i-listen-menubar-cards", .expanded, .cards, darkInk, false, .menuBar, .preview),
         ]
         for (name, mode, viewMode, story, paused, placement, geometry) in listening {
             let card = story.map { briefing.stories[$0].card } ?? 0
@@ -170,6 +218,10 @@ enum Snapshot {
         .environment(\.isSnapshot, true)
         .environment(\.snapshotListEnd, listEnd)
 
+        return write(view, name: name, to: out)
+    }
+
+    private static func write(_ view: some View, name: String, to out: URL) -> Bool {
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
         renderer.isOpaque = true
