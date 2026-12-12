@@ -235,47 +235,43 @@ final class NotchStateTests: XCTestCase {
         return feed
     }
 
-    func testPromptSheetOpensOnlyOverAPromptOnTheExpandedDay() {
-        var state = NotchState(lastSeenDate: "2026-11-29", lastPeekedDate: "2026-11-29")
-        _ = state.receive(makeFeed(), canPop: true)
-        _ = state.expand()
-        state.openPromptSheet()
-        XCTAssertFalse(state.isPromptSheetOpen, "a story card has no sheet")
-
-        state = NotchState(lastSeenDate: "2026-11-29", lastPeekedDate: "2026-11-29")
-        _ = state.receive(makePromptFeed(), canPop: true)
-        state.openPromptSheet()
-        XCTAssertFalse(state.isPromptSheetOpen, "not while the day is put away")
-        _ = state.expand()
-        state.openPromptSheet()
-        XCTAssertTrue(state.isPromptSheetOpen)
-        state.closePromptSheet()
-        XCTAssertFalse(state.isPromptSheetOpen)
+    func testSheetOpensOnlyOnTheExpandedDay() {
+        for feed in [makeFeed(), makePromptFeed()] {
+            var state = NotchState(lastSeenDate: "2026-11-29", lastPeekedDate: "2026-11-29")
+            _ = state.receive(feed, canPop: true)
+            state.openSheet()
+            XCTAssertFalse(state.isSheetOpen, "not while the day is put away")
+            _ = state.expand()
+            state.openSheet()
+            XCTAssertTrue(state.isSheetOpen, "over a story (Show full story) or a prompt (Show full prompt)")
+            state.closeSheet()
+            XCTAssertFalse(state.isSheetOpen)
+        }
     }
 
-    func testPromptSheetClosesWhenTheCardOrDayChanges() {
+    func testSheetClosesWhenTheCardOrDayChanges() {
         var state = NotchState(lastSeenDate: "2026-11-29", lastPeekedDate: "2026-11-29")
         _ = state.receive(makePromptFeed(), canPop: true)
         _ = state.expand()
 
-        state.openPromptSheet()
+        state.openSheet()
         XCTAssertFalse(state.moveCard(by: -1), "nowhere to go")
-        XCTAssertTrue(state.isPromptSheetOpen, "a move that goes nowhere keeps it open")
+        XCTAssertTrue(state.isSheetOpen, "a move that goes nowhere keeps it open")
         state.moveCard(by: 1)
-        XCTAssertFalse(state.isPromptSheetOpen)
+        XCTAssertFalse(state.isSheetOpen)
 
-        state.openPromptSheet()
+        state.openSheet()
         _ = state.showOlderDay()
-        XCTAssertFalse(state.isPromptSheetOpen)
+        XCTAssertFalse(state.isSheetOpen)
 
-        state.openPromptSheet()
+        state.openSheet()
         state.showToday()
-        XCTAssertFalse(state.isPromptSheetOpen)
+        XCTAssertFalse(state.isSheetOpen)
 
-        state.openPromptSheet()
+        state.openSheet()
         _ = state.collapse()
-        XCTAssertFalse(state.isPromptSheetOpen)
+        XCTAssertFalse(state.isSheetOpen)
         _ = state.expand()
-        XCTAssertFalse(state.isPromptSheetOpen, "reopening the day starts with the sheet shut")
+        XCTAssertFalse(state.isSheetOpen, "reopening the day starts with the sheet shut")
     }
 }

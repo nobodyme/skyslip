@@ -87,6 +87,8 @@ enum Snapshot {
         prompts.append(("3f3-cards-prompt-long", long.feed, long.at, false, false))
         prompts.append(("3f4-cards-prompt-sheet", long.feed, long.at, true, false))
         prompts.append(("3f5-cards-prompt-sheet-copied", long.feed, long.at, true, true))
+        // "Show full story" over the top story
+        prompts.append(("3g-cards-story-sheet", feed, (0, 0), true, false))
 
         let unsized = shots.map { ($0, feed, false) } + peeks.map { name, feed in
             ((name, NotchModel.Mode.peek, ViewMode.cards, 0, 0, true, false, false, WaitingStatus?.none, Placement.notch), feed, false)
@@ -120,7 +122,7 @@ enum Snapshot {
             let hovered = baseName.hasSuffix("-hover") && viewMode == .list
                 ? (listEnd ? feed.latest.cards.last { $0.item.isPrompt } : feed.latest.topStory)?.item.title : nil
             let limit: TextSize.Limit? = baseName.hasSuffix("-text-smallest") ? .smallest : baseName.hasSuffix("-text-largest") ? .largest : nil
-            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, hovered: hovered, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement,
+            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, hovered: hovered, sheetOpen: sheet, waitingStatus: waiting, placement: placement,
                                            textSize: limit == .smallest ? .small : textSize, textSizeLimit: limit)
             if baseName.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
                 model.toggleListPrompt(feed.days[long.at.day].cards[long.at.card].item.title)
