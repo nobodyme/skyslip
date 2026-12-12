@@ -78,3 +78,17 @@ struct NotchShape: Shape {
         UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous).path(in: rect)
     }
 }
+
+extension Animation {
+    /// The panel growing out of the notch, and between List and Cards: a spring
+    /// with a little life in it, as the Dynamic Island has.
+    static let panelOpen = Animation.spring(response: 0.38, dampingFraction: 0.82)
+    /// The panel going back to the pill or the notch: quicker than opening, and
+    /// with no overshoot, as the reader has already moved on.
+    static let panelClose = Animation.spring(response: 0.28, dampingFraction: 1)
+    /// With Reduce Motion on: things cross-fade in place instead of growing,
+    /// sliding or springing.
+    static let reducedMotion = Animation.easeOut(duration: 0.2)
+    /// A press: shown at once, with a strong ease-out so it lands quickly.
+    static let press = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.12)
+}

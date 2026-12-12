@@ -2,10 +2,11 @@ import Foundation
 
 /// How big List's text is set: its stories, prompts and day heading, and the
 /// top story in the morning peek, which is shown as List shows it. Large is
-/// the size the app has always used, the blog's own sizes; Medium and Small
-/// are two steps down for people who'd rather see more of the day at once.
+/// the blog's own sizes; Medium, a step down, is where everyone starts, and
+/// Small a step further for people who'd rather see more of the day at once.
 /// Chosen from "List Text Size" in the right-click menu, or ⌘+ and ⌘− while
-/// List is open, as in Mail, Messages and News.
+/// List is open, as in Mail, Messages and News. Past either end, ⌘+ and ⌘−
+/// say so for a moment (`Limit`) rather than doing nothing.
 ///
 /// Only List's reading text changes. The labels, buttons and day links around
 /// it stay as they are, and so does the panel: smaller text gets more room,
@@ -13,8 +14,9 @@ import Foundation
 public enum TextSize: String, CaseIterable, Sendable {
     case small, medium, large
 
-    /// Large: what the app has always shown, so nobody's text moves.
-    public static let `default` = TextSize.large
+    /// Medium: more of the day fits than at the blog's Large, and it's still
+    /// an easy read in a panel this size. Someone who picked a size keeps it.
+    public static let `default` = TextSize.medium
 
     /// How much smaller than Large: about 1.5pt a step on List's 16pt text
     /// (16, 14.5, 13), 3pt on its 30pt day heading (30, 27, 24).
@@ -63,6 +65,33 @@ public enum TextSize: String, CaseIterable, Sendable {
         case .medium: .small
         case .small: nil
         }
+    }
+
+    /// The end ⌘+ or ⌘− has run into.
+    public enum Limit: Sendable, Equatable {
+        case smallest, largest
+
+        /// What the tip says, and the key that goes the other way.
+        public var message: String {
+            switch self {
+            case .smallest: "Already the smallest text"
+            case .largest: "Already the largest text"
+            }
+        }
+
+        public var hint: String {
+            switch self {
+            case .smallest: "⌘+ to make it bigger"
+            case .largest: "⌘− to make it smaller"
+            }
+        }
+    }
+
+    /// The end a step runs into (+1 bigger, −1 smaller), or nil if it moves.
+    public func limit(stepping step: Int) -> Limit? {
+        if step > 0 { return bigger == nil ? .largest : nil }
+        if step < 0 { return smaller == nil ? .smallest : nil }
+        return nil
     }
 
     /// With ⌘ held: +1 for ⌘+ (or ⌘=, the same key on a US keyboard), −1 for

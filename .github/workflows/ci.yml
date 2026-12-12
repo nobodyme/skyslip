@@ -50,6 +50,24 @@ jobs:
           test "$(printf 'v0.9.4\n' | scripts/next-version.sh next major)" = 1.0.0
           test "$(echo 'Add a pane [minor] (#3)' | scripts/next-version.sh bump)" = minor
 
+      - name: Check WHATS_NEW.md is stamped for a release
+        # A PR into main releases what's under "## Next": stamp it with its
+        # version first (scripts/whats-new.sh stamp on dev).
+        if: github.base_ref == 'main'
+        run: scripts/whats-new.sh check
+
+      - name: Check the What's new script
+        run: |
+          WORK="$RUNNER_TEMP/whats-new"
+          mkdir -p "$WORK"
+          printf '# x\n\n## Next\n\n- **A.** b. <!-- icon: star -->\n\n## 0.1.0\n\n- **C.** d.\n' > "$WORK/WHATS_NEW.md"
+          mkdir -p "$WORK/scripts" && cp scripts/whats-new.sh scripts/next-version.sh "$WORK/scripts/"
+          ! "$WORK/scripts/whats-new.sh" check
+          "$WORK/scripts/whats-new.sh" stamp 0.2.0
+          "$WORK/scripts/whats-new.sh" check
+          test "$("$WORK/scripts/whats-new.sh" notes 0.2.0)" = '- **A.** b.'
+          test "$("$WORK/scripts/whats-new.sh" notes 0.1.0)" = '- **C.** d.'
+
       - name: Bundle the app
         # The same universal, ad-hoc signed build a release makes.
         run: VERSION=0.0.0 BUILD_NUMBER="$GITHUB_RUN_NUMBER" scripts/bundle.sh
@@ -72,6 +90,8 @@ jobs:
           ! grep -Fq 'DAILY_FEED_URL' "$RUNNER_TEMP/daily.strings"
           ! grep -Fq 'DAILY_UPDATES' "$RUNNER_TEMP/daily.strings"
           ! grep -Fq 'DAILY_UPDATE_FEED_URL' "$RUNNER_TEMP/daily.strings"
+          # What's New reads its notes from the bundle.
+          cmp WHATS_NEW.md "$APP/Contents/Resources/WHATS_NEW.md"
 
       - name: Check the appcast
         # With a throwaway key, the way a release signs its zip: the appcast is
@@ -85,6 +105,11 @@ jobs:
           KEY="$(openssl pkey -in "$WORK/key.pem" -outform DER | tail -c 32 | base64)"
           SPARKLE_PRIVATE_KEY="$KEY" scripts/appcast.sh "$WORK/test.zip" 0.0.0 "$GITHUB_RUN_NUMBER" > "$WORK/appcast.xml"
           xmllint --noout "$WORK/appcast.xml"
+          # A version with notes carries them, as Markdown, and is still valid XML.
+          NOTED="$(sed -n 's/^## \([0-9][0-9.]*\)$/\1/p' WHATS_NEW.md | head -n 1)"
+          SPARKLE_PRIVATE_KEY="$KEY" scripts/appcast.sh "$WORK/test.zip" "$NOTED" "$GITHUB_RUN_NUMBER" > "$WORK/noted.xml"
+          xmllint --noout "$WORK/noted.xml"
+          grep -Fq '<description sparkle:format="markdown">' "$WORK/noted.xml"
           SIGNATURE="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' "$WORK/appcast.xml")"
           printf '%s' "$KEY" | .build/artifacts/sparkle/Sparkle/bin/sign_update --verify "$WORK/test.zip" "$SIGNATURE" --ed-key-file -
 

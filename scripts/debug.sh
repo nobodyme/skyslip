@@ -5,12 +5,16 @@
 #   scripts/debug.sh clock:<ISO 8601>   (pretend it's this time, for the 9:00 AM release gate)
 #   scripts/debug.sh text:large|text:medium|text:small   (the menu's List Text Size)
 #   scripts/debug.sh key:up|key:down|key:left|key:right|key:t|key:esc|key:cmd-plus|key:cmd-minus
+#   scripts/debug.sh key-hold:up[,<repeats>]   (a held key: one press, then its repeats, 30 a second)
 #   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 #   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (a mouse drag; negative dy is up)
 #   scripts/debug.sh swipe:up|swipe:down|swipe:left|swipe:right|swipe:flick|wheel:up|wheel:down
 #   scripts/debug.sh menu|menu:<item>|about|bug-url   (menu:<item> opens that item's submenu too)
 #   scripts/debug.sh menu@<x>,<y>[:<item>]   (right-clicks that point, from the panel's top-left: a story's own menu)
+#   scripts/debug.sh menu-click@<x>,<y>[:<item>]   (left-clicks that point, for a menu a button opens such as "+3 more"; :<item> chooses that item with ↓ and Return)
 #   scripts/debug.sh check-updates|windows|quit
+#   scripts/debug.sh whats-new   (the menu's What's New in …)
+#   scripts/debug.sh whats-new-seen:<version>|whats-new-seen:none   (pretend this Mac last read that version's notes)
 set -eu
 swift - "$1" <<'SWIFT'
 import Foundation

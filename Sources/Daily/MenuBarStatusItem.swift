@@ -138,6 +138,9 @@ final class MenuBarStatusItem: NSObject {
 
         menu.addItem(.separator())
         menu.addItem(makeItem("About \(Product.name)", action: #selector(showAbout)))
+        if model.whatsNewSheet != nil {
+            menu.addItem(makeItem("What’s New in \(Product.name)…", action: #selector(showWhatsNew)))
+        }
         if let updates = model.updates, updates.isRunning {
             let title = updates.waiting.map { "Update to \($0)…" } ?? "Check for updates…"
             menu.addItem(makeItem(title, action: #selector(checkForUpdates)))
@@ -166,6 +169,7 @@ final class MenuBarStatusItem: NSObject {
         if let raw = item.representedObject as? String, let size = TextSize(rawValue: raw) { model.textSize = size }
     }
     @objc private func showAbout() { model.showAbout() }
+    @objc private func showWhatsNew() { model.showWhatsNew() }
     @objc private func checkForUpdates() { model.checkForUpdates() }
     @objc private func reportBug() { model.reportBug() }
     @objc private func quitApp() { NSApp.terminate(nil) }

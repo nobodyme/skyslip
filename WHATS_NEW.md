@@ -1,0 +1,38 @@
+# What's new
+
+What changed in each version, for the people using the app. The app ships with this file, and *What's New in SkySlip…* in its right-click menu shows the versions a person hasn't read yet. It lists what people will notice, can try, or will feel, like faster scrolling or longer battery life. Versions with nothing like that have no section.
+
+How to write a note, and how a release stamps `## Next` with its version, is in [DEVELOPMENT.md](DEVELOPMENT.md#whats-new).
+
+## Next
+
+## 0.2.18
+
+- **What's New in SkySlip.** Right-click the notch and choose What's New in SkySlip… to see what changed since you last looked. <!-- icon: sparkles -->
+- **Copy a prompt card whole.** A prompt card's Copy icon now copies the whole post, like every card. Right-click it for Copy prompt. <!-- icon: doc.on.doc -->
+- **Reduce Motion respected.** With Reduce Motion on in System Settings, the notch fades between views instead of growing and sliding. <!-- icon: accessibility -->
+
+## 0.2.17
+
+- **Drag a story out.** Drag any row or card into Slack, Notes or Mail. It lands as the post's text. <!-- icon: hand.draw -->
+- **Copy or share a whole post.** ⌘C copies the story you're on. Right-click a story to share it. <!-- icon: doc.on.doc -->
+- **Pick your text size.** Large, Medium or Small for List, from the right-click menu, or ⌘+ and ⌘−. <!-- icon: textformat.size -->
+- **Copy a prompt from List.** Each prompt sits on its own panel with a Copy icon. Long ones fold open. <!-- icon: text.bubble -->
+- **Faster scrolling.** List scrolls smoothly, even through a long day. <!-- icon: hare -->
+
+## 0.2.16
+
+- **Read a whole prompt.** In Cards, click a prompt card to read the full prompt on a sheet. <!-- icon: doc.text -->
+
+## 0.2.15
+
+- **Swipe to change the day.** Swipe sideways on the trackpad, or press ← and →. <!-- icon: arrow.left.and.right -->
+
+## 0.2.12
+
+- **Natural arrow keys.** Choose whether ↑ or ↓ brings the next card, from the right-click menu. <!-- icon: arrow.up.arrow.down -->
+
+## 0.2.10
+
+- **Menu Bar mode.** When another app has the notch, SkySlip moves to the menu bar. Or choose Move to Menu Bar. <!-- icon: menubar.rectangle -->
+- **Easier on your battery.** Uses less energy while it waits for the next edition. <!-- icon: leaf -->

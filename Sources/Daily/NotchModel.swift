@@ -33,7 +33,7 @@ final class NotchModel: ObservableObject {
         didSet {
             preferences.viewMode = viewMode
             // The sheet sits over a card; List has none.
-            if viewMode != .cards { closePromptSheet() }
+            if viewMode != .cards { closeSheet() }
         }
     }
     /// Which of ↑ and ↓ brings the next card, swapped from the right-click menu.
@@ -52,6 +52,9 @@ final class NotchModel: ObservableObject {
             DebugHooks.log("textSize \(textSize.rawValue)")
         }
     }
+    /// Set for a moment when ⌘+ or ⌘− can go no further, so the key isn't
+    /// simply ignored: List shows a small tip saying so.
+    @Published private(set) var textSizeLimit: TextSize.Limit?
     /// Where the app currently lives: in the notch (or top-centre without one),
     /// or as a menu bar icon (auto-selected when another app occupies the notch,
     /// or toggled from the right-click menu).
@@ -80,6 +83,13 @@ final class NotchModel: ObservableObject {
     /// is, dimmed, until the drag ends.
     @Published private(set) var draggedItem: Feed.Item?
     @Published var geometry: NotchGeometry = .preview
+    /// What's new, open over the day from the right-click menu. Only while the
+    /// panel is pulled down: anything that closes the panel closes it too.
+    @Published private(set) var whatsNew: WhatsNew.Sheet?
+    /// The notes the app ships with, read the first time they're needed, and
+    /// the version they're compared against. Swapped in snapshots and tests.
+    var notes: () -> WhatsNew? = { WhatsNewNotes.shipped }
+    var appVersion = Product.version
     /// Bumped to rebuild the views from scratch (see NotchController's occlusion handling).
     @Published var renderToken = 0
     /// Set once at launch; nil in snapshots.
@@ -115,6 +125,7 @@ final class NotchModel: ObservableObject {
     private var idleRetryTimer: Task<Void, Never>?
     private var midnightTimer: Task<Void, Never>?
     private var copiedTimer: Task<Void, Never>?
+    private var textSizeLimitTimer: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var dragOut: DragOut?
 
@@ -195,7 +206,7 @@ final class NotchModel: ObservableObject {
     var isUnread: Bool { state.isUnread }
     var day: Feed.Day? { state.day }
     var cards: [Card] { state.cards }
-    var isPromptSheetOpen: Bool { state.isPromptSheetOpen }
+    var isSheetOpen: Bool { state.isSheetOpen }
     var latestFetchedDay: String? { rawFeed?.latest.date }
 
     // MARK: Feed
@@ -240,6 +251,50 @@ final class NotchModel: ObservableObject {
         reconcileRelease()
     }
 
+    // MARK: What's new
+
+    /// What "What's New in …" would show now: the versions since the one last
+    /// read, or the latest. Nil when the app has no notes for its version.
+    var whatsNewSheet: WhatsNew.Sheet? {
+        notes()?.sheet(lastSeen: preferences.lastSeenWhatsNew, current: appVersion)
+    }
+
+    /// A Mac with nothing stored starts from the version it runs: a new install
+    /// has missed nothing. Called once at launch, by an installed copy only: a
+    /// build run from the repo (0.1.0, older than every release) would make the
+    /// next real update list every version since.
+    func startWhatsNewFromThisVersion(isInstalled: Bool) {
+        guard isInstalled, preferences.lastSeenWhatsNew == nil, Version(appVersion) != nil else { return }
+        preferences.lastSeenWhatsNew = appVersion
+    }
+
+    /// Counts the notes up to the running version read. Never moves back, so
+    /// opening them in an older copy doesn't bring back ones already read.
+    private func markWhatsNewRead() {
+        guard let running = Version(appVersion) else { return }
+        if let seen = preferences.lastSeenWhatsNew.flatMap(Version.init), seen >= running { return }
+        preferences.lastSeenWhatsNew = appVersion
+    }
+
+    /// "What's New in …": pulls the panel down if it isn't already (keeping the
+    /// day and card it's on if it is) with the notes over it, and counts them read.
+    func showWhatsNew() {
+        guard let sheet = whatsNewSheet else { return }
+        markWhatsNewRead()
+        closeSheet()
+        if mode != .expanded { expand() }
+        guard mode == .expanded else { return }
+        whatsNew = sheet
+        DebugHooks.log("whatsNew open \"\(sheet.heading)\" versions=\(sheet.releases.map(\.version).joined(separator: ",")) items=\(sheet.releases.reduce(0) { $0 + $1.items.count }) more=\(sheet.more)")
+    }
+
+    /// Got it, ×, or Esc: back to the day as it was.
+    func closeWhatsNew() {
+        guard whatsNew != nil else { return }
+        whatsNew = nil
+        DebugHooks.log("whatsNew closed")
+    }
+
     // MARK: What people do
 
     func expand() {
@@ -255,9 +310,41 @@ final class NotchModel: ObservableObject {
 
     func collapse() {
         clearCopiedPrompt()
+        showTextSizeLimit(nil)
         pointerMovedInList(nil)
         mutate { $0.collapse() }
         syncIdleRetry()
+    }
+
+    /// ⌘+ (+1) or ⌘− (−1) in List: a size bigger or smaller, or at either end
+    /// a tip that says it's already there, for 2 seconds. Pressed again, the
+    /// tip stays its 2 seconds from then.
+    func stepTextSize(_ step: Int) {
+        if let limit = textSize.limit(stepping: step) {
+            showTextSizeLimit(limit)
+        } else if let next = step > 0 ? textSize.bigger : textSize.smaller {
+            showTextSizeLimit(nil)
+            textSize = next
+        }
+    }
+
+    private func showTextSizeLimit(_ limit: TextSize.Limit?) {
+        textSizeLimitTimer?.cancel()
+        textSizeLimitTimer = nil
+        if textSizeLimit != limit { textSizeLimit = limit }
+        guard let limit else { return }
+        DebugHooks.log("textSizeLimit \(limit)")
+        // VoiceOver reads it out, as the tip can't be focused
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: "\(limit.message). \(limit.hint)",
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+        textSizeLimitTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled else { return }
+            self.textSizeLimit = nil
+            self.textSizeLimitTimer = nil
+        }
     }
 
     func hoverNotch() {
@@ -321,17 +408,18 @@ final class NotchModel: ObservableObject {
         state.showToday()
     }
 
-    /// "Show full prompt": the card's whole prompt in a sheet over it.
-    func openPromptSheet() {
-        state.openPromptSheet()
-        DebugHooks.log("promptSheet open=\(state.isPromptSheetOpen) card=\(state.cardIndex)")
+    /// "Show full prompt" or "Show full story": the card's whole prompt or
+    /// story in a sheet over it.
+    func openSheet() {
+        state.openSheet()
+        DebugHooks.log("sheet open=\(state.isSheetOpen) card=\(state.cardIndex)")
     }
 
     /// The sheet's × or Esc. Moving to another card or day closes it too (NotchState).
-    func closePromptSheet() {
-        guard state.isPromptSheetOpen else { return }
-        state.closePromptSheet()
-        DebugHooks.log("promptSheet open=false")
+    func closeSheet() {
+        guard state.isSheetOpen else { return }
+        state.closeSheet()
+        DebugHooks.log("sheet open=false")
     }
 
     /// List's "Show full prompt" opens a long prompt in place; "Show less" folds it.
@@ -369,14 +457,15 @@ final class NotchModel: ObservableObject {
         copy(item.url.absoluteString, mark: nil)
     }
 
-    /// ⌘C: the List item under the pointer, or the card in front, as its own
-    /// Copy icon would. A prompt card's icon copies the prompt, so ⌘C does too.
-    /// False when there's nothing to copy, so the key goes on.
+    /// ⌘C: the whole post of the List item under the pointer, or of the card
+    /// in front, as its Copy icon copies it. False when there's nothing to
+    /// copy, so the key goes on.
     func copyForKeyboard() -> Bool {
+        // Nothing to copy from the notes, and the day under them is covered
+        guard whatsNew == nil else { return false }
         if viewMode == .cards {
             guard state.cards.indices.contains(state.cardIndex) else { return false }
-            let card = state.cards[state.cardIndex]
-            if card.item.isPrompt { copyPrompt(card.item) } else { copyPost(card.item) }
+            copyPost(state.cards[state.cardIndex].item)
             return true
         }
         guard let title = hoveredItem, let item = day?.sections.lazy.flatMap(\.items).first(where: { $0.title == title }) else { return false }
@@ -400,8 +489,8 @@ final class NotchModel: ObservableObject {
     }
 
     /// Starts dragging `card` out of the notch, from the mouse drag being
-    /// handled now, carrying `text`: by default what the card's Copy icon
-    /// copies here. Only from the pulled-down day, which stays open until the
+    /// handled now, carrying `text`: by default the whole post, as its Copy
+    /// icon copies it. Only from the pulled-down day, which stays open until the
     /// drag ends: nothing collapses it meanwhile, as no click lands outside.
     /// Returns false if no drag started.
     @discardableResult func beginDragOut(_ card: Card, text: String? = nil, from view: String) -> Bool {
@@ -411,7 +500,7 @@ final class NotchModel: ObservableObject {
             return true
         }
         guard mode == .expanded, dragOut == nil else { return false }
-        let text = text ?? card.item.copyIconText(in: viewMode)
+        let text = text ?? card.item.copyText
         guard let source = DragOut.begin(card, text: text, ended: { [weak self] operation in self?.endDragOut(operation) }) else { return false }
         dragOut = source
         dragOutCount += 1
@@ -543,6 +632,7 @@ final class NotchModel: ObservableObject {
     private func mutate(caller: String = #function, _ transition: (inout NotchState) -> [NotchState.Effect]) {
         let before = state.phase
         let effects = transition(&state)
+        if state.mode != .expanded, whatsNew != nil { closeWhatsNew() }
         if state.phase != before {
             DebugHooks.log("phase \(before) -> \(state.phase) (mode=\(state.mode)) from \(caller)")
         }
@@ -559,6 +649,7 @@ final class NotchModel: ObservableObject {
                 peekTimer = nil
             case .openURL(let url):
                 guard url.isSafeHTTPS else { break }
+                DebugHooks.log("open \(url.absoluteString)")
                 NSWorkspace.shared.open(url)
             }
         }
@@ -575,6 +666,12 @@ final class NotchModel: ObservableObject {
     }
 
     #if DEBUG
+    /// `scripts/debug.sh whats-new-seen:<version>`
+    func setLastSeenWhatsNew(_ version: String?) {
+        preferences.lastSeenWhatsNew = version
+        DebugHooks.log("lastSeenWhatsNew \(version ?? "none") -> \(whatsNewSheet.map { "\"\($0.heading)\"" } ?? "no notes")")
+    }
+
     // MARK: Snapshots
 
     /// A model frozen in one state, for rendering snapshots.
@@ -587,11 +684,13 @@ final class NotchModel: ObservableObject {
         unread: Bool,
         copied: Bool = false,
         hovered: String? = nil,
-        promptSheetOpen: Bool = false,
+        sheetOpen: Bool = false,
         waitingStatus: WaitingStatus? = nil,
         placement: Placement = .notch,
         draggedCard: Int? = nil,
-        textSize: TextSize = .default
+        textSize: TextSize = .default,
+        textSizeLimit: TextSize.Limit? = nil,
+        whatsNew: WhatsNew.Sheet? = nil
     ) -> NotchModel {
         let defaults = UserDefaults(suiteName: "daily-preview")!
         defaults.removePersistentDomain(forName: "daily-preview")
@@ -600,7 +699,8 @@ final class NotchModel: ObservableObject {
         let model = NotchModel(preferences: preferences, client: nil)
         model.placement = placement
         model.textSize = textSize
-        model.state = NotchState.preview(feed: feed, mode: mode, cardIndex: cardIndex, dayIndex: dayIndex, unread: unread, promptSheetOpen: promptSheetOpen)
+        model.textSizeLimit = textSizeLimit
+        model.state = NotchState.preview(feed: feed, mode: mode, cardIndex: cardIndex, dayIndex: dayIndex, unread: unread, sheetOpen: sheetOpen)
         model.viewMode = viewMode
         model.waitingStatus = waitingStatus
         model.hoveredItem = hovered
@@ -612,6 +712,7 @@ final class NotchModel: ObservableObject {
         if let draggedCard, model.cards.indices.contains(draggedCard) {
             model.draggedItem = model.cards[draggedCard].item
         }
+        if let whatsNew { model.whatsNew = whatsNew }
         return model
     }
     #endif

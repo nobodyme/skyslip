@@ -12,7 +12,9 @@ What users see is in the [README](README.md). This is how the app gets its news,
 - **Cheap to poll, accurate in the morning.** SkySlip sends the last `ETag`, so an unchanged feed is an empty `304`. Once today's edition is fetched it checks every 30 minutes; while waiting for today's edition from 8:45am local onward (with an 8:50am catch-up) it checks every 5 minutes so fresh publishes land promptly. The last good copy is kept inside the app's sandbox container (`~/Library/Containers/com.nobodyme.daily/Data/Library/Application Support/com.nobodyme.daily/`) for offline use. Only `https://` feed and item URLs are accepted and opened.
 - **Releases at 9:00 AM local time.** Each day's edition is held (pill, peek and expanded view) until `YYYY-MM-DD 09:00` in the reader's local timezone (`PopPolicy.releasedFeed`). West of India (and in India when published before 9am), today's edition drops right at 9:00 AM; East of India, it releases as soon as published. Before today's edition releases, hovering the notch shows *Yesterday* and the expanded view shows *Showing Monday* with a quiet *Tue · 9:00 AM* or *Tue · soon* cue. If nobody has touched the Mac for 5 minutes at 9:00 AM, the 12-second peek waits (re-checking every minute and on wake/unlock) rather than playing to an empty room.
 - **Updates itself, quietly.** [Sparkle](https://sparkle-project.org) checks `appcast.xml` on the latest GitHub Release once a day (`SUFeedURL` in `Support/Info.plist`, a request of about 1 KB). A newer version downloads in the background (about 2.5 MB), its EdDSA signature is checked against `SUPublicEDKey`, and it silently swaps and relaunches once the panel is collapsed and the Mac has been idle for 5 minutes or locked (falling back to install-on-quit). A scheduled check never opens a window: while an update is waiting, the menu's *Check for updates…* turns into *Update to X…* instead. Only copies in Applications update themselves, so builds run from `build/` are never replaced. The code is in `Sources/Daily/Updates.swift` and `Sources/DailyCore/UpdateInstallPolicy.swift`.
-- **Drag a story out.** A row in List, or a card in Cards, drags out as an ordinary `NSDraggingSession` (`Sources/Daily/DragOut.swift`), so it needs no entitlement. It carries one thing, plain text, the same text the item's Copy icon copies (`Feed.Item.copyIconText`): the whole post, or the prompt for a prompt card in Cards. So a drop lands as a paste would, in every app. Cards already drag up and down to page, so a card leaves sideways, or when a paging drag carries the pointer past the panel's edge (`DragIntent`). Every Copy icon is also a handle (`dragsOut` in `NotchViews.swift`): dragged in any direction it takes its item out carrying what it copies, and a click still copies. A List prompt's row and its panel's icon can both start the drag on the same event; the icon's text wins (`DragOut.replaceText`). The model keeps the session's source, so rebuilding the views (`renderToken`) can't end a drag, and keys and swipes go to the drag while it lasts. The panel only closes on a click outside, so it stays open through the drag and after the drop.
+- **What's new, when asked.** Updates install without a word, so *What's New in SkySlip…* in the right-click menu (and the menu bar icon's menu) is where people see what changed. It opens the panel with the notes over the day, in the view they last used, and Got it, × or Esc puts the day back as it was. Nothing shows by itself. The notes are [WHATS_NEW.md](WHATS_NEW.md), copied into the bundle by `scripts/bundle.sh` and read the first time the menu needs them: no network, no timers, nothing at launch. The app keeps one value, `lastSeenWhatsNew`, the version whose notes it last showed, and lists every version after it up to the one running, so someone who skipped updates sees them all, newest first, up to 10 lines and then a link to every release. With nothing new it shows the running version's notes again. A new install starts from its own version. See [What's new](#whats-new) for writing them.
+- **Drag a story out.** A row in List, or a card in Cards, drags out as an ordinary `NSDraggingSession` (`Sources/Daily/DragOut.swift`), so it needs no entitlement. It carries one thing, plain text, the same text the item's Copy icon copies: the whole post (`Feed.Item.copyText`), a prompt card's included. Only a List prompt panel's icon carries just the prompt (`promptText`). So a drop lands as a paste would, in every app. Cards already drag up and down to page, so a card leaves sideways, or when a paging drag carries the pointer past the panel's edge (`DragIntent`). Every Copy icon is also a handle (`dragsOut` in `NotchViews.swift`): dragged in any direction it takes its item out carrying what it copies, and a click still copies. A List prompt's row and its panel's icon can both start the drag on the same event; the icon's text wins (`DragOut.replaceText`). The model keeps the session's source, so rebuilding the views (`renderToken`) can't end a drag, and keys and swipes go to the drag while it lasts. The panel only closes on a click outside, so it stays open through the drag and after the drop.
+- **A card always holds its story.** A Cards poster is a fixed 420×490 and never scrolls, so a swipe anywhere on it pages. A story card keeps 28pt clear above and below the story. If the story doesn't fit that way at its own size (or its hook runs past 5 lines there), the type steps down, the headline faster than the hook, while the hook can stay at 14pt or more (`StoryType` in `Sources/DailyCore/StoryType.swift`, tried in order by a `ViewThatFits`). Only past that is the hook cut under a fade, with *Show full story* opening a sheet with the whole story, the @handle and every link (`StorySheetType`); a long prompt does the same with *Show full prompt*. A prompt card's headline steps down the same way (`PromptType.headlineSizes`), then its prompt is cut shorter than 7 lines, so *Show full prompt*, the @handle and Copy always stay on the card. The big number behind the card hides on a card that had to give way. The links row keeps to 2 lines on every card: the links that fit, then *+N more*, a menu of the rest (`LinkFold`); a link too long for a line is cut short with "…". The sizes are measured before the `ViewThatFits`, not inside its candidates: measuring lays out a hosting view, and SwiftUI aborts if that happens while it builds them. A card that fits pays for none of this: the first size tried is the one it always had.
 - **Sandboxed and nothing private.** The app runs inside the macOS App Sandbox (`Support/Daily.entitlements`) with only outbound network access (`network.client`) and Sparkle's updater XPC channels (`Installer.xpc`). Debug hooks, screen-capture helpers and `DAILY_*` overrides are compiled out of release builds (`#if DEBUG`). The notch panel is an ordinary borderless window placed over the notch, above the menu bar. Macs without a notch get the same pill at the top centre. If another app already occupies the physical notch at launch—or the user chooses *Move to Menu Bar* from the right-click menu—SkySlip switches to a monochrome menu bar status item (showing the unread count while unread) and anchors its peek and expanded views beneath it, tearing down its mouse-move monitors while idle. Re-opening the app from Spotlight or Applications opens the expanded view immediately. None of this needs Accessibility or Screen Recording permission.
 
 The diagram is [docs/how-it-works.svg](docs/how-it-works.svg), plain SVG you can edit by hand. It follows the reader's light or dark mode.
@@ -41,7 +43,8 @@ open build/SkySlip.app --args --reset
 
 # Render every state to PNGs (for checks, PR screenshots and the ones in the README).
 # List's states and the peek are rendered again at the smaller text sizes,
-# ending in -text-medium and -text-small.
+# ending in -text-medium and -text-small. 3a8-list-text-smallest and
+# 3a9-list-text-largest show the tip that ⌘− at Small and ⌘+ at Large bring up.
 .build/debug/Daily --snapshot /tmp/shots --feed Tests/DailyCoreTests/Fixtures/latest.json
 
 # Drive and capture the real running app (debug builds only, no Screen Recording needed)
@@ -49,6 +52,7 @@ open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR="$HOME/Librar
 scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, menubar, notch, capture, refresh
 scripts/debug.sh clock:2026-12-01T07:30:00+05:30   # pretend it's this time and re-evaluate the 9:00 AM release gate
 scripts/debug.sh key:up   # real key presses (key:down, key:left, key:right, key:t, key:esc, and key:cmd-plus and key:cmd-minus for List's text size)
+scripts/debug.sh key-hold:up   # a held key: one press, then 12 repeats at 30 a second, captured halfway (key-hold:up,40 for more)
 scripts/debug.sh swap-arrows   # the menu's "Natural arrow keys" toggle, which swaps what ↑ and ↓ do in Cards
 scripts/debug.sh text:small   # the menu's List Text Size (also text:medium, text:large)
 scripts/debug.sh click:215,190   # a real click, in points from the panel's top-left
@@ -56,7 +60,10 @@ scripts/debug.sh drag:340,300,-120   # a real mouse drag on the card (negative i
 scripts/debug.sh swipe:up   # one hard trackpad swipe with its momentum (also swipe:down, swipe:left and swipe:right for the day, swipe:flick, wheel:up, wheel:down)
 scripts/debug.sh menu       # right-click, log and capture the menu, close it (also about, bug-url, windows, quit)
 scripts/debug.sh "menu:List Text Size"   # the same, with that item's submenu open
+scripts/debug.sh whats-new   # the menu's What's New in …, captured as whats-new.png
+scripts/debug.sh whats-new-seen:0.2.10   # pretend this Mac last read 0.2.10's notes (whats-new-seen:none forgets)
 scripts/debug.sh menu@300,230   # right-click that point instead: a story's own menu (Open post, Copy, Share…); it logs the Share services
+scripts/debug.sh "menu-click@236,515:Pricing"   # left-click that point (a card's "+N more"), capture the menu it opens and choose that item (↓ and Return)
 
 # Try updates from build/: DAILY_UPDATES=1 turns them on outside Applications,
 # DAILY_UPDATE_FEED_URL reads another appcast (Sparkle needs http(s), not file://),
@@ -74,6 +81,29 @@ scripts/make-icon.sh
 In debug builds, you can also point the app at another feed (while it's quit) with `defaults write ~/Library/Containers/com.nobodyme.daily/Data/Library/Preferences/com.nobodyme.daily.plist feedURL <url>` (release builds always use the built-in HTTPS feed URL).
 
 *Open at login* is switched on at first launch when SkySlip runs from Applications. Builds run from `build/` leave your login items alone.
+
+## What's new
+
+[WHATS_NEW.md](WHATS_NEW.md) is the notes people read in the app and at the top of each GitHub release. They're for the people using the app: what changed for them and what to try. A PR adds its line under `## Next` when it adds something people will notice and can try, changes how something they use works, or makes the app faster or easier on the battery. Write a performance gain as what people feel: "List scrolls smoothly, even through a long day", not "fewer re-renders".
+
+```md
+## Next
+
+- **Drag a story out.** Drag any row or card into Slack, Notes or Mail. It drops as the post's text. <!-- icon: hand.draw -->
+```
+
+- **One line per feature, not per PR.** A bold title of a few words, then one sentence saying what it does and the key or gesture to use. Three PRs polishing one feature make one line. The first line of a version is its biggest change.
+- **Leave out everything else:** the README and docs, CI, releases, refactors, styling polish, and fixes most people never hit. If someone might not notice it, it doesn't go in. A version with no lines doesn't appear in the app.
+- **The icon** is an [SF Symbol](https://developer.apple.com/sf-symbols/) name in the comment, which GitHub doesn't show. Without one the line gets `sparkles`.
+- **Only that shape:** headings `## Next` or `## X.Y.Z`, newest first, and `- **Title.** text` lines under them, with `` `code` `` and **bold** inside the text. `swift test` reads the real file and fails on anything else, on a symbol macOS 14 doesn't have, or on a title over 40 or a line over 140 characters.
+
+Before opening the release PR (`dev` into `main`), stamp the lines with the version they'll ship in, and commit that to `dev`:
+
+```sh
+scripts/whats-new.sh stamp   # "## Next" becomes "## <next version>", from scripts/next-version.sh
+```
+
+CI fails a PR into `main` while `## Next` has lines. The release puts the version's lines at the top of its notes and in the appcast, which *Check for Updates…* shows. If a release ever goes out unstamped, it stamps its own build and warns. `scripts/whats-new.sh notes <version>` prints a version's lines as they go to GitHub.
 
 ## Releases
 

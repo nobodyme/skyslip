@@ -87,6 +87,9 @@ final class NotchController {
     private var cancellables: Set<AnyCancellable> = []
     private var scrollPager = ScrollPager()
     private var shrinkTimer: Timer?
+    /// The wait before the pill shows for a pointer on the notch (`HoverDwell`).
+    private var hoverDwell = HoverDwell()
+    private var hoverTimer: Timer?
     private var rebuildTimer: Timer?
     private var debugHooks: DebugHooks?
 
@@ -413,6 +416,7 @@ final class NotchController {
                 if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
                     MainActor.assumeIsolated {
                         guard let self, self.model.mode == .expanded else { return }
+                        DebugHooks.log("click in another app collapses")
                         self.model.collapse()
                     }
                 }) { outsideClickMonitors.append(monitor) }
@@ -424,6 +428,7 @@ final class NotchController {
                               !self.statusItem.owns(window),
                               window.level.rawValue < NSWindow.Level.popUpMenu.rawValue
                         else { return }
+                        DebugHooks.log("click on our \(type(of: window)) collapses")
                         self.model.collapse()
                     }
                     return event
@@ -461,26 +466,43 @@ final class NotchController {
         } else if !mouseMoveMonitors.isEmpty {
             for monitor in mouseMoveMonitors { NSEvent.removeMonitor(monitor) }
             mouseMoveMonitors.removeAll()
+            cancelHoverTimer()
         }
     }
 
-    /// Shows the pill when the pointer reaches the notch and hides it once the
-    /// pointer is clearly off the pill. Both follow where the pointer really is,
-    /// so a pointer resting on the notch keeps the pill steady. The pill is wider
-    /// than the notch and has a margin, so a pointer near an edge doesn't flicker it.
+    /// Shows the pill once the pointer has rested on the notch for a moment
+    /// (`HoverDwell`), and hides it once the pointer is clearly off the pill.
+    /// Both follow where the pointer really is, so a pointer resting on the notch
+    /// keeps the pill steady, and one passing over it shows nothing. The pill is
+    /// wider than the notch and has a margin, so a pointer near an edge doesn't
+    /// flicker it.
     private func mouseMoved() {
-        guard let screen else { return }
         let point = NSEvent.mouseLocation
+        if model.mode != .hidden { cancelHoverTimer() }
         switch model.mode {
         case .hidden:
-            guard model.placement == .notch else { return }
-            let geometry = model.geometry
-            let width = geometry.hasNotch ? geometry.notchWidth : NotchLayout.size(for: .pill, model: model).width
-            let zone = NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - geometry.notchHeight, width: width, height: geometry.notchHeight)
-            if zone.insetBy(dx: -4, dy: -2).contains(point) { model.hoverNotch() }
+            guard model.placement == .notch, isOnNotch(point) else { return cancelHoverTimer() }
+            guard hoverTimer == nil else { return }
+            let wait = hoverDwell.wait(at: ProcessInfo.processInfo.systemUptime)
+            guard wait > 0 else { return model.hoverNotch() }
+            // Still on the notch when the wait is up, wherever the last move
+            // event left it: then the pill shows.
+            let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.hoverTimer = nil
+                    guard self.model.mode == .hidden, self.model.placement == .notch, self.isOnNotch(NSEvent.mouseLocation) else { return }
+                    self.model.hoverNotch()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            hoverTimer = timer
         case .pill:
             guard model.placement == .notch else { return }
-            if !frame(for: .pill).insetBy(dx: -8, dy: -8).contains(point) { model.leavePill() }
+            if !frame(for: .pill).insetBy(dx: -8, dy: -8).contains(point) {
+                if model.state.phase == .hoveredPill { hoverDwell.pointerLeft(at: ProcessInfo.processInfo.systemUptime) }
+                model.leavePill()
+            }
         case .peek:
             if !frame(for: .peek).insetBy(dx: -4, dy: -4).contains(point) { model.leavePeek() }
         case .expanded:
@@ -488,17 +510,32 @@ final class NotchController {
         }
     }
 
+    /// The notch, or where the pill shows on a Mac without one, with a few
+    /// points to spare.
+    private func isOnNotch(_ point: NSPoint) -> Bool {
+        guard let screen else { return false }
+        let geometry = model.geometry
+        let width = geometry.hasNotch ? geometry.notchWidth : NotchLayout.size(for: .pill, model: model).width
+        let zone = NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - geometry.notchHeight, width: width, height: geometry.notchHeight)
+        return zone.insetBy(dx: -4, dy: -2).contains(point)
+    }
+
+    private func cancelHoverTimer() {
+        hoverTimer?.invalidate()
+        hoverTimer = nil
+    }
+
     /// Esc closes. ⌘C copies the List item under the pointer, or the card in
     /// front, as its Copy icon would. In Cards, ↑ brings the next card up from below and ↓ the
     /// previous one back down, like a phone feed, unless the arrows are switched
     /// from the menu (`CardArrowKeys`). ←/→ move between days and T jumps back
-    /// to today. These are the blog's keys.
+    /// to today. These are the blog's keys. A held key's repeats don't animate.
     /// A swipe or the scroll wheel pages the cards too, one card per swipe, and
     /// a sideways swipe changes the day, in Cards and List.
-    /// While a prompt's sheet is open, Esc closes the sheet rather than the day,
+    /// While a card's sheet (a whole prompt or story) is open, Esc closes the sheet rather than the day,
     /// and scrolling stays in the sheet. The arrow keys still move on, closing it.
     /// In List, ⌘+ and ⌘− make the text a size bigger or smaller (`TextSize`),
-    /// as in Mail, Messages and News. Cards keep one size for everyone.
+    /// as in Mail, Messages and News, with a tip at either end. Cards keep one size for everyone.
     /// Other keys do nothing, quietly: nothing in the panel takes typing, so
     /// passing them on would only make macOS beep. Other ⌘ shortcuts still go through.
     private func handle(_ event: NSEvent) -> NSEvent? {
@@ -513,31 +550,49 @@ final class NotchController {
                 if isC, event.modifierFlags.intersection([.shift, .option, .control]).isEmpty, model.copyForKeyboard() { return nil }
                 guard model.viewMode == .list,
                       let step = TextSize.shortcutStep(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers) else { return event }
-                // At the biggest or smallest size, it stays there, quietly.
-                if let next = step > 0 ? model.textSize.bigger : model.textSize.smaller { model.textSize = next }
+                // At the biggest or smallest size, it stays there and says so.
+                model.stepTextSize(step)
                 return nil
             }
             if !event.modifierFlags.intersection([.control, .option]).isEmpty { return nil }
+            // What's new sits over the day: Esc closes it, and the keys that
+            // would move the day or card under it wait until it's gone.
+            if model.whatsNew != nil {
+                if event.keyCode == 53 { model.closeWhatsNew() }
+                return nil
+            }
             let chars = event.charactersIgnoringModifiers
             let isNonASCII = chars?.unicodeScalars.contains(where: { !$0.isASCII }) == true
             if chars?.lowercased() == "t" || (isNonASCII && event.keyCode == 17) {
                 model.showToday()
                 return nil
             }
-            switch event.keyCode {
-            case 53: // Esc: a prompt's sheet first, then the day
-                if model.isPromptSheetOpen { model.closePromptSheet() } else { model.collapse() }
-            case 123: model.showOlderDay() // ←
-            case 124: model.showNewerDay() // →
-            case 126: if model.viewMode == .cards { moveCard(model.cardArrowKeys.move(for: .up)) } // ↑
-            case 125: if model.viewMode == .cards { moveCard(model.cardArrowKeys.move(for: .down)) } // ↓
-            default: break
+            // Held down, a key's repeats change the card or day without animating:
+            // each would start another fade, and half-faded cards would pile up
+            // under the one being shown. The first press still slides.
+            var transaction = Transaction()
+            transaction.disablesAnimations = event.isARepeat
+            withTransaction(transaction) {
+                switch event.keyCode {
+                case 53: // Esc: a card's sheet first, then the day
+                    if model.isSheetOpen { model.closeSheet() } else { model.collapse() }
+                case 123: model.showOlderDay() // ←
+                case 124: model.showNewerDay() // →
+                case 126: if model.viewMode == .cards { moveCard(model.cardArrowKeys.move(for: .up)) } // ↑
+                case 125: if model.viewMode == .cards { moveCard(model.cardArrowKeys.move(for: .down)) } // ↓
+                default: break
+                }
             }
             return nil
         }
         guard event.type == .scrollWheel else { return event }
         let phase = Self.scrollPhase(of: event)
         let time = ProcessInfo.processInfo.systemUptime
+        if model.whatsNew != nil {
+            // Its notes scroll; nothing pages or changes the day under it.
+            scrollPager.reset()
+            return event
+        }
         guard model.viewMode == .cards else {
             // List scrolls itself up and down; a sideways swipe changes the day.
             if case .day(let day) = scrollPager.handle(phase: phase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, time: time) {
@@ -545,7 +600,7 @@ final class NotchController {
             }
             return event
         }
-        if model.isPromptSheetOpen {
+        if model.isSheetOpen {
             // The sheet keeps its scrolling to itself, like CSS
             // `overscroll-behavior: contain`: reaching its end never pages the
             // card away from under the reader. × or Esc closes it first.

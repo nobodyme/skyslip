@@ -87,8 +87,10 @@ enum Snapshot {
         prompts.append(("3f3-cards-prompt-long", long.feed, long.at, false, false))
         prompts.append(("3f4-cards-prompt-sheet", long.feed, long.at, true, false))
         prompts.append(("3f5-cards-prompt-sheet-copied", long.feed, long.at, true, true))
+        // "Show full story" over the top story
+        prompts.append(("3g-cards-story-sheet", feed, (0, 0), true, false))
 
-        let all = shots.map { ($0, feed, false) } + peeks.map { name, feed in
+        let unsized = shots.map { ($0, feed, false) } + peeks.map { name, feed in
             ((name, NotchModel.Mode.peek, ViewMode.cards, 0, 0, true, false, false, WaitingStatus?.none, Placement.notch), feed, false)
         } + prompts.map { name, feed, at, sheet, copied in
             ((name, NotchModel.Mode.expanded, ViewMode.cards, at.card, at.day, false, copied, false, WaitingStatus?.none, Placement.notch), feed, sheet)
@@ -101,6 +103,11 @@ enum Snapshot {
             + ["3a4-list-prompt-long", "3a5-list-prompt-long-open"].map {
                 (($0, NotchModel.Mode.expanded, ViewMode.list, 0, long.at.day, false, false, true, WaitingStatus?.none, Placement.notch), long.feed, false)
             }
+        // ⌘− at Small and ⌘+ at Large: the tip that says it's already there
+        let limits = ["3a8-list-text-smallest", "3a9-list-text-largest"].map {
+            (($0, NotchModel.Mode.expanded, ViewMode.list, 0, 0, false, false, false, WaitingStatus?.none, Placement.notch), feed, false)
+        }
+        let all = unsized + limits
         // List and the peek at the text sizes below Large: the same shots,
         // named "…-text-medium" and "…-text-small".
         let sized: Set<String> = ["2-peek", "2b-peek-short-story", "2c-peek-long-story",
@@ -114,45 +121,36 @@ enum Snapshot {
             // The List item under the pointer: the top story, or the last prompt
             let hovered = baseName.hasSuffix("-hover") && viewMode == .list
                 ? (listEnd ? feed.latest.cards.last { $0.item.isPrompt } : feed.latest.topStory)?.item.title : nil
-            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, hovered: hovered, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement, textSize: textSize)
+            let limit: TextSize.Limit? = baseName.hasSuffix("-text-smallest") ? .smallest : baseName.hasSuffix("-text-largest") ? .largest : nil
+            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, hovered: hovered, sheetOpen: sheet, waitingStatus: waiting, placement: placement,
+                                           textSize: limit == .smallest ? .small : textSize, textSizeLimit: limit)
             if baseName.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
                 model.toggleListPrompt(feed.days[long.at.day].cards[long.at.card].item.title)
             }
-            let size = NotchLayout.size(for: mode, model: model)
-            let menuBarHeight: CGFloat = model.geometry.notchHeight
-            let topGap: CGFloat = placement == .menuBar ? menuBarHeight + 6 : 0
-            let view = ZStack(alignment: .top) {
-                Color(hex: "#3E5F91")
-                Color(hex: "#22344F").frame(height: menuBarHeight)
-                if placement == .menuBar {
-                    HStack(spacing: 5) {
-                        Spacer()
-                        HStack(spacing: 2) {
-                            ForEach(0..<4, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: 1.1, style: .continuous)
-                                    .fill(Color.white.opacity(0.92))
-                                    .frame(width: 4, height: 4)
-                            }
-                        }
-                        if unread {
-                            Text("\(feed.latest.count)")
-                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.92))
-                        }
-                    }
-                    .padding(.trailing, 18)
-                    .frame(height: menuBarHeight)
-                }
-                NotchRootView(model: model)
-                    .padding(.top, topGap)
-                    .padding(.trailing, placement == .menuBar ? 12 : 0)
-            }
-            .frame(width: 760, height: topGap + size.height + 40)
-            .environment(\.colorScheme, .dark)
-            .environment(\.isSnapshot, true)
-            .environment(\.snapshotListEnd, listEnd)
-
+            let view = scene(model, unread: unread, count: feed.latest.count, listEnd: listEnd)
             guard write(view, name: name, to: out) else { return 1 }
+        }
+
+        // What's new from the right-click menu: one version (read up to
+        // 0.2.16, running 0.2.17), and every version since 0.2.0 with the
+        // newest unreleased notes as 0.2.18, at its top and scrolled to its end.
+        if let notes = WhatsNewNotes.shipped {
+            let one = notes.sheet(lastSeen: "0.2.16", current: "0.2.17")
+            let many = notes.sheet(lastSeen: "0.2.0", current: "0.2.18")
+            // name, view, sheet, scrolled to the end, placement
+            let sheets: [(String, ViewMode, WhatsNew.Sheet?, Bool, Placement)] = [
+                ("7a-whats-new-cards", .cards, one, false, .notch),
+                ("7b-whats-new-list", .list, one, false, .notch),
+                ("7c-whats-new-since-cards", .cards, many, false, .notch),
+                ("7d-whats-new-since-cards-end", .cards, many, true, .notch),
+                ("7e-whats-new-since-list", .list, many, false, .notch),
+                ("7f-whats-new-since-list-end", .list, many, true, .notch),
+                ("7g-whats-new-menubar", .cards, one, false, .menuBar),
+            ]
+            for (name, viewMode, sheet, end, placement) in sheets {
+                let model = NotchModel.preview(feed: feed, mode: .expanded, viewMode: viewMode, unread: false, placement: placement, whatsNew: sheet)
+                guard write(scene(model, unread: false, count: feed.latest.count, listEnd: end), name: name, to: out) else { return 1 }
+            }
         }
 
         // Dragging a story out: the one left behind in the notch, faded, and the
@@ -180,6 +178,45 @@ enum Snapshot {
             guard write(view, name: name, to: out) else { return 1 }
         }
         return 0
+    }
+
+    /// The panel in `model`'s state over a stand-in desktop and menu bar, with
+    /// the menu bar icon in Menu Bar mode.
+    private static func scene(_ model: NotchModel, unread: Bool, count: Int, listEnd: Bool) -> some View {
+        let placement = model.placement
+        let size = NotchLayout.size(for: model.mode, model: model)
+        let menuBarHeight: CGFloat = model.geometry.notchHeight
+        let topGap: CGFloat = placement == .menuBar ? menuBarHeight + 6 : 0
+        return ZStack(alignment: .top) {
+            Color(hex: "#3E5F91")
+            Color(hex: "#22344F").frame(height: menuBarHeight)
+            if placement == .menuBar {
+                HStack(spacing: 5) {
+                    Spacer()
+                    HStack(spacing: 2) {
+                        ForEach(0..<4, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 1.1, style: .continuous)
+                                .fill(Color.white.opacity(0.92))
+                                .frame(width: 4, height: 4)
+                        }
+                    }
+                    if unread {
+                        Text("\(count)")
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
+                }
+                .padding(.trailing, 18)
+                .frame(height: menuBarHeight)
+            }
+            NotchRootView(model: model)
+                .padding(.top, topGap)
+                .padding(.trailing, placement == .menuBar ? 12 : 0)
+        }
+        .frame(width: 760, height: topGap + size.height + 40)
+        .environment(\.colorScheme, .dark)
+        .environment(\.isSnapshot, true)
+        .environment(\.snapshotListEnd, listEnd)
     }
 
     private static func write(_ view: some View, name: String, to out: URL) -> Bool {
