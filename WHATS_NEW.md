@@ -7,7 +7,11 @@ How to write a note, and how a release stamps `## Next` with its version, is in 
 ## Next
 
 - **Listen to the day.** Press Listen and your Mac reads every story aloud. Space pauses, and ⏮ ⏭ skip between stories. <!-- icon: speaker.wave.2 -->
+
+## 0.2.18
+
 - **What's New in SkySlip.** Right-click the notch and choose What's New in SkySlip… to see what changed since you last looked. <!-- icon: sparkles -->
+- **Copy a prompt card whole.** A prompt card's Copy icon now copies the whole post, like every card. Right-click it for Copy prompt. <!-- icon: doc.on.doc -->
 
 ## 0.2.17
 

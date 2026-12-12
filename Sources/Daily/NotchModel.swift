@@ -470,16 +470,15 @@ final class NotchModel: ObservableObject {
         copy(item.url.absoluteString, mark: nil)
     }
 
-    /// ⌘C: the List item under the pointer, or the card in front, as its own
-    /// Copy icon would. A prompt card's icon copies the prompt, so ⌘C does too.
-    /// False when there's nothing to copy, so the key goes on.
+    /// ⌘C: the whole post of the List item under the pointer, or of the card
+    /// in front, as its Copy icon copies it. False when there's nothing to
+    /// copy, so the key goes on.
     func copyForKeyboard() -> Bool {
         // Nothing to copy from the notes, and the day under them is covered
         guard whatsNew == nil else { return false }
         if viewMode == .cards {
             guard state.cards.indices.contains(state.cardIndex) else { return false }
-            let card = state.cards[state.cardIndex]
-            if card.item.isPrompt { copyPrompt(card.item) } else { copyPost(card.item) }
+            copyPost(state.cards[state.cardIndex].item)
             return true
         }
         guard let title = hoveredItem, let item = day?.sections.lazy.flatMap(\.items).first(where: { $0.title == title }) else { return false }
@@ -503,8 +502,8 @@ final class NotchModel: ObservableObject {
     }
 
     /// Starts dragging `card` out of the notch, from the mouse drag being
-    /// handled now, carrying `text`: by default what the card's Copy icon
-    /// copies here. Only from the pulled-down day, which stays open until the
+    /// handled now, carrying `text`: by default the whole post, as its Copy
+    /// icon copies it. Only from the pulled-down day, which stays open until the
     /// drag ends: nothing collapses it meanwhile, as no click lands outside.
     /// Returns false if no drag started.
     @discardableResult func beginDragOut(_ card: Card, text: String? = nil, from view: String) -> Bool {
@@ -514,7 +513,7 @@ final class NotchModel: ObservableObject {
             return true
         }
         guard mode == .expanded, dragOut == nil else { return false }
-        let text = text ?? card.item.copyIconText(in: viewMode)
+        let text = text ?? card.item.copyText
         guard let source = DragOut.begin(card, text: text, ended: { [weak self] operation in self?.endDragOut(operation) }) else { return false }
         dragOut = source
         dragOutCount += 1

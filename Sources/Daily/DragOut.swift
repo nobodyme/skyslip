@@ -3,8 +3,9 @@ import DailyCore
 import SwiftUI
 
 /// Takes a story or prompt out of the notch as an ordinary macOS drag, so it
-/// drops into any app as the text its Copy icon copies
-/// (`Feed.Item.copyIconText`): the same text in every app, as if it were pasted.
+/// drops into any app as the text its Copy icon copies (`Feed.Item.copyText`,
+/// or a List prompt panel's `promptText`): the same text in every app, as if
+/// it were pasted.
 ///
 /// It's the session's source, kept by the model for as long as the drag lasts,
 /// so rebuilding the views (`renderToken`) or moving to another card mid-drag
