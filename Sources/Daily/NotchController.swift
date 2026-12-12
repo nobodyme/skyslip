@@ -727,7 +727,9 @@ final class NotchController {
         if model.mode != .hidden { cancelHoverTimer() }
         switch model.mode {
         case .hidden:
-            guard model.placement == .notch, isOnNotch(point) else { return cancelHoverTimer() }
+            // Not in a full-screen app's Space, where the panel isn't shown:
+            // reaching for the menu bar there would open a pill nobody can see.
+            guard model.placement == .notch, isOnNotch(point), panel.isOnActiveSpace else { return cancelHoverTimer() }
             guard hoverTimer == nil else { return }
             let wait = hoverDwell.wait(at: ProcessInfo.processInfo.systemUptime)
             guard wait > 0 else { return model.hoverNotch() }
@@ -737,7 +739,8 @@ final class NotchController {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.hoverTimer = nil
-                    guard self.model.mode == .hidden, self.model.placement == .notch, self.isOnNotch(NSEvent.mouseLocation) else { return }
+                    guard self.model.mode == .hidden, self.model.placement == .notch, self.isOnNotch(NSEvent.mouseLocation),
+                          self.panel.isOnActiveSpace else { return }
                     self.model.hoverNotch()
                 }
             }
