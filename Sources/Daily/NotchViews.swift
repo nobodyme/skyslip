@@ -1314,8 +1314,11 @@ enum WrapWidths {
 
     private static func cached(_ key: String, _ width: () -> Double) -> CGFloat {
         if let hit = cache[key] { return hit }
-        // A few days of cards at most; start over rather than grow.
-        if cache.count > 200 { cache.removeAll() }
+        // Room for the week: a card asks for up to 20 widths and line counts
+        // (a headline and a gist at each size it may step down to), and at 200
+        // a second day wiped the first, so paging back worked them all out
+        // again. Under 1 MB full; past that, start over rather than grow.
+        if cache.count > 3000 { cache.removeAll() }
         let value = CGFloat(width())
         cache[key] = value
         return value
