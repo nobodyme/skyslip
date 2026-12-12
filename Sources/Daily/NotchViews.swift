@@ -83,6 +83,9 @@ struct NotchRootView: View {
             .overlay(alignment: .bottom) { TextSizeLimitLayer(model: model) }
             .clipShape(shape)
             .overlay(shape.stroke(Theme.border, lineWidth: 1))
+            // Open, the panel fits List and Cards both; each sits where it
+            // would in a panel its own size.
+            .offset(x: -model.menuBarShapeInset)
             .id(shapeIdentity)
             .transition(.opacity)
         }
@@ -305,9 +308,19 @@ struct ExpandedView: View {
                 .padding(.top, model.topInset + NotchLayout.Cards.navTop)
                 .padding(.bottom, NotchLayout.Cards.navBottom)
             ZStack(alignment: .top) {
-                switch model.viewMode {
-                case .list: DailyList(model: model, day: day)
-                case .cards: DailyCards(model: model, day: day)
+                // While `switchView(to:)` builds the other view, it's here too,
+                // hidden. The List is laid out at its own width, the panel's in
+                // List, so it's built once, not again as the panel widens.
+                if model.hasView(.list) {
+                    DailyList(model: model, day: day)
+                        .frame(width: NotchLayout.expandedSize(viewMode: .list, topInset: model.topInset, placement: model.placement, showsWaitingLine: model.showsWaitingLine).width)
+                        .opacity(model.viewMode == .list ? 1 : 0)
+                        .allowsHitTesting(model.viewMode == .list)
+                }
+                if model.hasView(.cards) {
+                    DailyCards(model: model, day: day)
+                        .opacity(model.viewMode == .cards ? 1 : 0)
+                        .allowsHitTesting(model.viewMode == .cards)
                 }
                 if let sheet = model.whatsNew {
                     WhatsNewLayer(model: model, sheet: sheet)
@@ -424,7 +437,7 @@ struct DayNav: View {
 
     private func segment(_ mode: ViewMode, _ label: String) -> some View {
         let on = model.viewMode == mode
-        return Button { model.viewMode = mode } label: {
+        return Button { model.switchView(to: mode) } label: {
             Text(label)
                 .font(Theme.body(12))
                 .foregroundStyle(on ? Theme.headline : Theme.muted)
@@ -471,11 +484,23 @@ struct DailyList: View {
                 content.frame(maxHeight: .infinity, alignment: .top).clipped()
             }
         } else {
-            ResponsiveScrollView(onPointer: { [weak model] point in model?.pointerMovedInList(point) }) { content }
+            ResponsiveScrollView(contentKey: contentKey, onPointer: { [weak model] point in model?.pointerMovedInList(point) }) { content }
         }
     }
 
     private var text: TextSizing { TextSizing(model.textSize) }
+
+    /// What `content` is built from here: the rows observe the rest (hover,
+    /// copied, press) themselves.
+    private struct ContentKey: Equatable {
+        var day: Feed.Day
+        var waiting: WaitingStatus?
+        var textSize: TextSize
+    }
+
+    private var contentKey: ContentKey {
+        ContentKey(day: day, waiting: model.dayIndex == 0 ? model.waitingStatus : nil, textSize: model.textSize)
+    }
 
     private var content: some View {
         list
@@ -556,11 +581,19 @@ struct DailyList: View {
 /// `onPointer` hears where the pointer is over the content, from AppKit rather
 /// than SwiftUI's hover, which a rebuild ends under a resting pointer: as it
 /// moves, and as the content scrolls under it. Nil once it's off the List.
-struct ResponsiveScrollView<Content: View>: NSViewRepresentable {
+///
+/// `contentKey` holds every value the content is built from that its views
+/// don't observe themselves. The content is handed to the hosting view again
+/// only when it changes: each time, the whole List is laid out again, 10 ms
+/// or more, and SwiftUI calls `updateNSView` for every change to the views
+/// around it, the List | Cards switch and the pointer moving onto a row among them.
+struct ResponsiveScrollView<Content: View, Key: Equatable>: NSViewRepresentable {
     let content: Content
+    let contentKey: Key
     var onPointer: ((CGPoint?) -> Void)?
 
-    init(onPointer: ((CGPoint?) -> Void)? = nil, @ViewBuilder content: () -> Content) {
+    init(contentKey: Key, onPointer: ((CGPoint?) -> Void)? = nil, @ViewBuilder content: () -> Content) {
+        self.contentKey = contentKey
         self.onPointer = onPointer
         self.content = content()
     }
@@ -601,8 +634,19 @@ struct ResponsiveScrollView<Content: View>: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
+        // The environment is handed down whole; these are the parts that can
+        // change while the List is up.
+        let key = ContentKey(content: contentKey, reduceMotion: context.environment.accessibilityReduceMotion, colorScheme: context.environment.colorScheme)
+        guard key != context.coordinator.contentKey else { return }
+        context.coordinator.contentKey = key
         context.coordinator.content = AnyView(content.environment(\.self, context.environment))
         context.coordinator.update(scroll)
+    }
+
+    struct ContentKey: Equatable {
+        var content: Key
+        var reduceMotion: Bool
+        var colorScheme: ColorScheme
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -610,15 +654,19 @@ struct ResponsiveScrollView<Content: View>: NSViewRepresentable {
     @MainActor
     final class Coordinator {
         var content = AnyView(EmptyView())
+        var contentKey: ContentKey?
         private var observer: NSObjectProtocol?
         private var scrollObserver: NSObjectProtocol?
+        /// The width the content was last laid out at.
+        private var laidOutWidth: CGFloat?
 
         func observe(_ scroll: NSScrollView) {
             observer = NotificationCenter.default.addObserver(
                 forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: .main
             ) { [weak self, weak scroll] _ in
                 MainActor.assumeIsolated {
-                    guard let self, let scroll else { return }
+                    // Only a new width changes how the text wraps.
+                    guard let self, let scroll, scroll.contentView.bounds.width != self.laidOutWidth else { return }
                     self.update(scroll)
                 }
             }
@@ -635,7 +683,12 @@ struct ResponsiveScrollView<Content: View>: NSViewRepresentable {
         func update(_ scroll: NSScrollView) {
             guard let host = scroll.documentView?.subviews.first as? FirstMouseHostingView<AnyView> else { return }
             let width = scroll.contentView.bounds.width
-            host.rootView = AnyView(content.frame(width: max(width, 1)))
+            // Not placed yet: laid out at no width, every word would wrap onto a
+            // line of its own, a whole day's worth of text work thrown away as
+            // soon as the real width comes.
+            guard width > 0 else { return }
+            laidOutWidth = width
+            host.rootView = AnyView(content.frame(width: width))
         }
 
         deinit {

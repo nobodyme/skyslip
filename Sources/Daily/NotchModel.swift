@@ -29,12 +29,55 @@ final class NotchModel: ObservableObject {
     typealias Mode = NotchMode
 
     @Published private(set) var state: NotchState
-    @Published var viewMode: ViewMode {
+    /// List or Cards. Change it with `switchView(to:)`, which makes room first.
+    @Published private(set) var viewMode: ViewMode {
         didSet {
             preferences.viewMode = viewMode
             // The sheet sits over a card; List has none.
             if viewMode != .cards { closeSheet() }
         }
+    }
+
+    /// The view being built, hidden, for `switchView(to:)` to bring in.
+    @Published private(set) var preparedView: ViewMode?
+
+    /// Whether `view` is in the panel: the one shown, or the one being built.
+    func hasView(_ view: ViewMode) -> Bool {
+        viewMode == view || preparedView == view
+    }
+
+    /// Switches between List and Cards in two steps, so the spring between
+    /// them starts smoothly. First the new view is built, hidden, while nothing
+    /// moves; then, once that's drawn, the switch. Building the List takes tens
+    /// of milliseconds: done in the switch's own update, it held up the
+    /// spring's first frames, and the shape lurched. (The panel itself fits
+    /// both views, so it doesn't resize: `NotchLayout.panelSize`.)
+    func switchView(to view: ViewMode) {
+        guard view != (preparedView ?? viewMode) else { return }
+        // Back to the view still shown before the other was built; and with
+        // Reduce Motion, where the views cross-fade in a new shape that builds
+        // the view again anyway: straight away.
+        if view == viewMode || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            preparedView = nil
+            if viewMode != view { viewMode = view }
+            return
+        }
+        preparedView = view
+        DebugHooks.log("view \(view): building it")
+        // SwiftUI builds and draws the change just before the run loop waits,
+        // in this turn. A block queued now (from a click, say) would run before
+        // that; one queued once it's done runs in the next turn.
+        let drawn = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max) { _, _ in
+            DispatchQueue.main.async { [weak self] in self?.finishSwitch(to: view) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), drawn, .commonModes)
+    }
+
+    private func finishSwitch(to view: ViewMode) {
+        guard preparedView == view else { return }
+        DebugHooks.log("view \(view), built")
+        viewMode = view
+        preparedView = nil
     }
     /// Which of ↑ and ↓ brings the next card, swapped from the right-click menu.
     @Published var cardArrowKeys: CardArrowKeys {
@@ -106,6 +149,21 @@ final class NotchModel: ObservableObject {
     /// Whether the pointer is over the panel right now. The peek stays while
     /// it's being read. Set by NotchController from the real pointer position.
     var isPointerOverPanel: () -> Bool = { false }
+
+    /// Where the panel goes along the menu bar in Menu Bar mode, as
+    /// NotchController last placed it.
+    @Published var menuBarSpan: NotchLayout.MenuBarSpan?
+
+    /// In Menu Bar mode, open, how far in from the panel's right edge the shape
+    /// sits. The panel fits List and Cards both, and each view goes where it
+    /// would in a panel of its own size: under the icon, or kept off the
+    /// screen's edge. Elsewhere, 0.
+    var menuBarShapeInset: CGFloat {
+        guard placement == .menuBar, mode == .expanded, let menuBarSpan else { return 0 }
+        let panel = NotchLayout.panelSize(for: .expanded, model: self).width
+        let shape = NotchLayout.size(for: .expanded, model: self).width
+        return menuBarSpan.maxX(width: panel) - menuBarSpan.maxX(width: shape)
+    }
 
     /// Called after every feed check (however it went) so AppDelegate can set
     /// the next timed poll.
@@ -501,7 +559,9 @@ final class NotchModel: ObservableObject {
         }
         guard mode == .expanded, dragOut == nil else { return false }
         let text = text ?? card.item.copyText
-        guard let source = DragOut.begin(card, text: text, ended: { [weak self] operation in self?.endDragOut(operation) }) else { return false }
+        guard let source = DragOut.begin(card, text: text,
+                                         moved: { [weak self] point in self?.dragOutMoved(point) },
+                                         ended: { [weak self] operation in self?.endDragOut(operation) }) else { return false }
         dragOut = source
         dragOutCount += 1
         draggedItem = card.item
@@ -516,6 +576,9 @@ final class NotchModel: ObservableObject {
     }
 
     var isDraggingOut: Bool { dragOut != nil }
+    /// Where a story being dragged out is, on screen, as it moves and where it
+    /// ends, for the panel to let a drop beside the shape through to what's under it.
+    var dragOutMoved: (NSPoint) -> Void = { _ in }
     /// Drags out started so far, so a press can tell that one started during it
     /// (from a Copy icon inside it), even after the drag has ended.
     private(set) var dragOutCount = 0
