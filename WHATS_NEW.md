@@ -6,6 +6,8 @@ How to write a note, and how a release stamps `## Next` with its version, is in 
 
 ## Next
 
+## 0.2.19
+
 - **Smoother List and Cards.** Switching from Cards to List glides open, without the notch jumping sideways. <!-- icon: square.stack -->
 - **Snappier menus.** The right-click and menu bar menus follow the pointer without lagging behind. <!-- icon: contextualmenu.and.cursorarrow -->
 
