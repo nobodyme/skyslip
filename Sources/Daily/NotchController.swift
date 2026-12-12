@@ -666,14 +666,14 @@ final class NotchController {
     }
 
     private func installLocalInputMonitor() {
-        // `handle` returns nil for an event it used up. Don't write this as
-        // `self?.handle(event) ?? event`: that turns the nil back into the event,
-        // which then reaches the panel, and macOS beeps at a key nothing took.
+        // Return nil for consumed events so they don't reach the panel and make
+        // macOS beep. Returning a Sendable Bool from `assumeIsolated` avoids
+        // passing non-Sendable `NSEvent` out of the MainActor closure.
         localInputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel], handler: { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self else { return event }
-                return self.handle(event)
+            let consumed = MainActor.assumeIsolated {
+                self?.consume(event) ?? false
             }
+            return consumed ? nil : event
         })
     }
 
@@ -821,34 +821,35 @@ final class NotchController {
     /// as in Mail, Messages and News, with a tip at either end. Cards keep one size for everyone.
     /// Other keys do nothing, quietly: nothing in the panel takes typing, so
     /// passing them on would only make macOS beep. Other ⌘ shortcuts still go through.
-    private func handle(_ event: NSEvent) -> NSEvent? {
-        guard model.mode == .expanded, event.window === panel || event.window == nil else { return event }
+    /// Returns true if the event was consumed and should not be forwarded to the panel.
+    private func consume(_ event: NSEvent) -> Bool {
+        guard model.mode == .expanded, event.window === panel || event.window == nil else { return false }
         // While a story is being dragged out, keys and swipes belong to the drag
         // (Esc cancels it): they don't page, change days or close the panel.
-        guard !model.isDraggingOut else { return event }
+        guard !model.isDraggingOut else { return false }
         if event.type == .keyDown {
             if event.modifierFlags.contains(.command) {
                 // ⌘C: the List item under the pointer, or the card in front
                 let isC = event.charactersIgnoringModifiers?.lowercased() == "c" || event.keyCode == 8
-                if isC, event.modifierFlags.intersection([.shift, .option, .control]).isEmpty, model.copyForKeyboard() { return nil }
+                if isC, event.modifierFlags.intersection([.shift, .option, .control]).isEmpty, model.copyForKeyboard() { return true }
                 guard model.viewMode == .list,
-                      let step = TextSize.shortcutStep(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers) else { return event }
+                      let step = TextSize.shortcutStep(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers) else { return false }
                 // At the biggest or smallest size, it stays there and says so.
                 model.stepTextSize(step)
-                return nil
+                return true
             }
-            if !event.modifierFlags.intersection([.control, .option]).isEmpty { return nil }
+            if !event.modifierFlags.intersection([.control, .option]).isEmpty { return true }
             // What's new sits over the day: Esc closes it, and the keys that
             // would move the day or card under it wait until it's gone.
             if model.whatsNew != nil {
                 if event.keyCode == 53 { model.closeWhatsNew() }
-                return nil
+                return true
             }
             let chars = event.charactersIgnoringModifiers
             let isNonASCII = chars?.unicodeScalars.contains(where: { !$0.isASCII }) == true
             if chars?.lowercased() == "t" || (isNonASCII && event.keyCode == 17) {
                 model.showToday()
-                return nil
+                return true
             }
             // Held down, a key's repeats change the card or day without animating:
             // each would start another fade, and half-faded cards would pile up
@@ -866,36 +867,36 @@ final class NotchController {
                 default: break
                 }
             }
-            return nil
+            return true
         }
-        guard event.type == .scrollWheel else { return event }
+        guard event.type == .scrollWheel else { return false }
         let phase = Self.scrollPhase(of: event)
         let time = ProcessInfo.processInfo.systemUptime
         if model.whatsNew != nil {
             // Its notes scroll; nothing pages or changes the day under it.
             scrollPager.reset()
-            return event
+            return false
         }
         guard model.viewMode == .cards else {
             // List scrolls itself up and down; a sideways swipe changes the day.
             if case .day(let day) = scrollPager.handle(phase: phase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, time: time) {
                 moveDay(day)
             }
-            return event
+            return false
         }
         if model.isSheetOpen {
             // The sheet keeps its scrolling to itself, like CSS
             // `overscroll-behavior: contain`: reaching its end never pages the
             // card away from under the reader. × or Esc closes it first.
             scrollPager.reset()
-            return event
+            return false
         }
         switch scrollPager.handle(phase: phase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, time: time) {
         case .card(let move): moveCard(move)
         case .day(let day): moveDay(day)
         case nil: break
         }
-        return nil
+        return true
     }
 
     /// A sideways swipe is ← or →, except that it stays in the notch: past the
