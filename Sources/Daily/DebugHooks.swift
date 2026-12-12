@@ -124,7 +124,7 @@ final class DebugHooks {
             .dropFirst()
             .sink { copied in Self.log("copied \(copied.map { "\($0.what) \"\($0.title)\"" } ?? "cleared")") }
             .store(in: &cancellables)
-        model.$hoveredItem
+        model.listHover.$item
             .dropFirst()
             .removeDuplicates()
             .sink { title in Self.log("hoveredItem \(title.map { "\"\($0.prefix(40))\"" } ?? "none")") }

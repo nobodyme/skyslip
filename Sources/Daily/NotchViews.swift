@@ -771,7 +771,7 @@ struct ItemRow: View {
                 .fill(Theme.dark(colour))
                 .frame(width: 6, height: 6)
                 .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + sizes.bulletLift }
-            withPostCopy(storyRuns, lineSpacing: sizes.lineSpacing)
+            withPostCopy(lineSpacing: sizes.lineSpacing)
         }
         .contentShape(Rectangle())
         .onTapGesture { model.open(item.url) }
@@ -785,7 +785,7 @@ struct ItemRow: View {
                     .fill(Theme.dark(colour))
                     .frame(width: 6, height: 6)
                     .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + sizes.bulletLift }
-                withPostCopy(promptHeaderRuns, lineSpacing: sizes.promptLineSpacing)
+                withPostCopy(lineSpacing: sizes.promptLineSpacing)
             }
             .contentShape(Rectangle())
             .onTapGesture { model.open(item.url) }
@@ -802,24 +802,22 @@ struct ItemRow: View {
     /// moves when it comes and goes. SwiftUI can't draw a button inside a
     /// `Text`, so the icon is laid over that room, which Core Text finds.
     @ViewBuilder
-    private func withPostCopy(_ runs: Runs, lineSpacing: CGFloat) -> some View {
-        if sizes.copiesOnHover, let column = sizes.column {
-            let slotted = runs.withCopySlot(size: sizes.source)
-            let width = column
-            let place = slotted.measure.place(ofCharacterAt: slotted.slot, width: width)
+    private func withPostCopy(lineSpacing: CGFloat) -> some View {
+        if sizes.copiesOnHover, let width = sizes.column {
+            let slotted = SlottedRuns.cached(item: item, sizes: sizes, width: width) { runs }
             Text(slotted.text)
                 .tint(Theme.muted)
                 .lineSpacing(lineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: width, alignment: .leading)
-                .accessibilityLabel(Text(runs.text))
+                .accessibilityLabel(Text(slotted.label))
                 .accessibilityAction(named: "Copy") { model.copyPost(item) }
                 .overlay(alignment: Alignment(horizontal: .leading, vertical: .lastTextBaseline)) {
-                    if let place {
-                        postCopyIcon
+                    if let slotMidX = slotted.slotMidX {
+                        PostCopyIcon(model: model, hover: model.listHover, item: item, sizes: sizes)
                             // Level with the last line's lowercase letters, centred on the room kept for it
                             .alignmentGuide(.lastTextBaseline) { d in d[VerticalAlignment.center] + sizes.source * 0.3 }
-                            .offset(x: (place.minX + place.maxX) / 2 - Self.iconTarget / 2)
+                            .offset(x: slotMidX - Self.iconTarget / 2)
                     }
                 }
         } else {
@@ -830,27 +828,8 @@ struct ItemRow: View {
         }
     }
 
-    /// The post's Copy icon: shown while the pointer is on the item (or it has
-    /// just copied), muted like the @handle. It turns into a green tick for 2
-    /// seconds; a click on it copies rather than opening the post.
-    private var postCopyIcon: some View {
-        let copied = model.isCopied(item, .post)
-        let shown = copied || model.hoveredItem == item.title
-        return Button { model.copyPost(item) } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .copySwap(copied)
-                .font(.system(size: sizes.copyIcon, weight: copied ? .bold : .medium))
-                .foregroundStyle(copied ? Theme.copiedGreen : Theme.muted)
-                .frame(width: Self.iconTarget, height: Self.iconTarget)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .dragsOut(item, text: item.copyText, model: model, from: "list copy icon")
-        .opacity(shown ? 1 : 0)
-        .allowsHitTesting(shown)
-        .help(copied ? "Copied" : "Copy, or drag it out")
-        .accessibilityHidden(true)
-    }
+    /// The item's own paragraph: a prompt's lead-in line, or a story.
+    private var runs: Runs { item.isPrompt ? promptHeaderRuns : storyRuns }
 
     /// The prompt on a borderless panel in the section's dark colour, as the
     /// prompt card sits on it. A header strip runs across its top: "Prompt",
@@ -951,7 +930,7 @@ struct ItemRow: View {
     }
 
     private static let panelInset: CGFloat = 14
-    private static let iconTarget: CGFloat = 30
+    fileprivate static let iconTarget: CGFloat = 30
 
     /// The prompt's summary, semibold and tracked like a story's headline, then
     /// "@handle ↗" and the links.
@@ -987,6 +966,73 @@ struct ItemRow: View {
                 .replacingOccurrences(of: "-", with: "-\u{2060}")
             runs.add(label, size: sizes.source, link: extra.url)
         }
+    }
+}
+
+/// The post's Copy icon: shown while the pointer is on the item (or it has
+/// just copied), muted like the @handle. It turns into a green tick for 2
+/// seconds; a click on it copies rather than opening the post.
+/// A view of its own, and the only one watching the hover (`ListHover`), so
+/// the pointer crossing rows redraws two icons and no row.
+private struct PostCopyIcon: View {
+    @ObservedObject var model: NotchModel
+    @ObservedObject var hover: ListHover
+    let item: Feed.Item
+    let sizes: ItemSizes
+
+    var body: some View {
+        let copied = model.isCopied(item, .post)
+        let shown = copied || hover.item == item.title
+        return Button { model.copyPost(item) } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .copySwap(copied)
+                .font(.system(size: sizes.copyIcon, weight: copied ? .bold : .medium))
+                .foregroundStyle(copied ? Theme.copiedGreen : Theme.muted)
+                .frame(width: ItemRow.iconTarget, height: ItemRow.iconTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .dragsOut(item, text: item.copyText, model: model, from: "list copy icon")
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .help(copied ? "Copied" : "Copy, or drag it out")
+        .accessibilityHidden(true)
+    }
+}
+
+/// A List item's paragraph with room for its Copy icon, and where that room
+/// is, worked out once per item, sizes and width: a row's body runs on every
+/// change to the model, and building the runs and laying them out with Core
+/// Text each time cost more than the rest of the row.
+struct SlottedRuns {
+    /// The paragraph a `Text` draws, ending in the clear "M".
+    let text: AttributedString
+    /// The paragraph without the room, as VoiceOver reads it.
+    let label: AttributedString
+    /// The middle of the room for the icon, from the text's left edge. Nil if
+    /// Core Text can't find it.
+    let slotMidX: CGFloat?
+
+    private struct Key: Hashable {
+        let item: Feed.Item
+        let sizes: ItemSizes
+        let width: CGFloat
+    }
+
+    @MainActor private static var cache: [Key: SlottedRuns] = [:]
+
+    @MainActor
+    static func cached(item: Feed.Item, sizes: ItemSizes, width: CGFloat, runs: () -> Runs) -> SlottedRuns {
+        let key = Key(item: item, sizes: sizes, width: width)
+        if let hit = cache[key] { return hit }
+        // The week's items at a few text sizes; start over rather than grow, as `WrapWidths` does.
+        if cache.count > 600 { cache.removeAll() }
+        let runs = runs()
+        let slotted = runs.withCopySlot(size: sizes.source)
+        let place = slotted.measure.place(ofCharacterAt: slotted.slot, width: width)
+        let value = SlottedRuns(text: slotted.text, label: runs.text, slotMidX: place.map { ($0.minX + $0.maxX) / 2 })
+        cache[key] = value
+        return value
     }
 }
 
@@ -1107,7 +1153,7 @@ struct ShareMenu: View {
 }
 
 /// The sizes an item is set at.
-struct ItemSizes {
+struct ItemSizes: Hashable {
     /// Headline and gist, and the extra space between their lines
     let text: CGFloat
     let lineSpacing: CGFloat

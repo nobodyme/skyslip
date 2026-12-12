@@ -22,6 +22,15 @@ struct NotchGeometry: Equatable {
     }
 }
 
+/// The List item under the pointer, apart from the model: published there, it
+/// re-ran every view watching the model, each row's text layout included, on
+/// every row the pointer crossed. Here it redraws only the Copy icon of the
+/// row it left and of the row it reached.
+@MainActor
+final class ListHover: ObservableObject {
+    @Published fileprivate(set) var item: String?
+}
+
 /// What the notch shows and why. All state changes go through `state`, while
 /// this class runs its side effects (preferences, timers, network, URLs).
 @MainActor
@@ -157,8 +166,13 @@ final class NotchModel: ObservableObject {
 
     /// The List item under the pointer, by its title: its Copy icon shows, and
     /// ⌘C copies it. Set from where the pointer really is (`pointerMovedInList`),
-    /// so it holds when the views are rebuilt.
-    @Published private(set) var hoveredItem: String?
+    /// so it holds when the views are rebuilt. Kept in `listHover`, which only
+    /// the Copy icons watch.
+    private(set) var hoveredItem: String? {
+        get { listHover.item }
+        set { listHover.item = newValue }
+    }
+    let listHover = ListHover()
     /// Where each List item is, by its title, in the List's own coordinates.
     /// Not published: the views report it as they lay out, and only the item
     /// under the pointer changes what's drawn.
