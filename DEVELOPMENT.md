@@ -41,7 +41,8 @@ open build/SkySlip.app --args --reset
 
 # Render every state to PNGs (for checks, PR screenshots and the ones in the README).
 # List's states and the peek are rendered again at the smaller text sizes,
-# ending in -text-medium and -text-small.
+# ending in -text-medium and -text-small. 3a8-list-text-smallest and
+# 3a9-list-text-largest show the tip that ⌘− at Small and ⌘+ at Large bring up.
 .build/debug/Daily --snapshot /tmp/shots --feed Tests/DailyCoreTests/Fixtures/latest.json
 
 # Drive and capture the real running app (debug builds only, no Screen Recording needed)

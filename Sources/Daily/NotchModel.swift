@@ -52,6 +52,9 @@ final class NotchModel: ObservableObject {
             DebugHooks.log("textSize \(textSize.rawValue)")
         }
     }
+    /// Set for a moment when ⌘+ or ⌘− can go no further, so the key isn't
+    /// simply ignored: List shows a small tip saying so.
+    @Published private(set) var textSizeLimit: TextSize.Limit?
     /// Where the app currently lives: in the notch (or top-centre without one),
     /// or as a menu bar icon (auto-selected when another app occupies the notch,
     /// or toggled from the right-click menu).
@@ -115,6 +118,7 @@ final class NotchModel: ObservableObject {
     private var idleRetryTimer: Task<Void, Never>?
     private var midnightTimer: Task<Void, Never>?
     private var copiedTimer: Task<Void, Never>?
+    private var textSizeLimitTimer: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var dragOut: DragOut?
 
@@ -255,9 +259,41 @@ final class NotchModel: ObservableObject {
 
     func collapse() {
         clearCopiedPrompt()
+        showTextSizeLimit(nil)
         pointerMovedInList(nil)
         mutate { $0.collapse() }
         syncIdleRetry()
+    }
+
+    /// ⌘+ (+1) or ⌘− (−1) in List: a size bigger or smaller, or at either end
+    /// a tip that says it's already there, for 2 seconds. Pressed again, the
+    /// tip stays its 2 seconds from then.
+    func stepTextSize(_ step: Int) {
+        if let limit = textSize.limit(stepping: step) {
+            showTextSizeLimit(limit)
+        } else if let next = step > 0 ? textSize.bigger : textSize.smaller {
+            showTextSizeLimit(nil)
+            textSize = next
+        }
+    }
+
+    private func showTextSizeLimit(_ limit: TextSize.Limit?) {
+        textSizeLimitTimer?.cancel()
+        textSizeLimitTimer = nil
+        if textSizeLimit != limit { textSizeLimit = limit }
+        guard let limit else { return }
+        DebugHooks.log("textSizeLimit \(limit)")
+        // VoiceOver reads it out, as the tip can't be focused
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: "\(limit.message). \(limit.hint)",
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+        textSizeLimitTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled else { return }
+            self.textSizeLimit = nil
+            self.textSizeLimitTimer = nil
+        }
     }
 
     func hoverNotch() {
@@ -591,7 +627,8 @@ final class NotchModel: ObservableObject {
         waitingStatus: WaitingStatus? = nil,
         placement: Placement = .notch,
         draggedCard: Int? = nil,
-        textSize: TextSize = .default
+        textSize: TextSize = .default,
+        textSizeLimit: TextSize.Limit? = nil
     ) -> NotchModel {
         let defaults = UserDefaults(suiteName: "daily-preview")!
         defaults.removePersistentDomain(forName: "daily-preview")
@@ -600,6 +637,7 @@ final class NotchModel: ObservableObject {
         let model = NotchModel(preferences: preferences, client: nil)
         model.placement = placement
         model.textSize = textSize
+        model.textSizeLimit = textSizeLimit
         model.state = NotchState.preview(feed: feed, mode: mode, cardIndex: cardIndex, dayIndex: dayIndex, unread: unread, promptSheetOpen: promptSheetOpen)
         model.viewMode = viewMode
         model.waitingStatus = waitingStatus

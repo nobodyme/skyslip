@@ -88,7 +88,7 @@ enum Snapshot {
         prompts.append(("3f4-cards-prompt-sheet", long.feed, long.at, true, false))
         prompts.append(("3f5-cards-prompt-sheet-copied", long.feed, long.at, true, true))
 
-        let all = shots.map { ($0, feed, false) } + peeks.map { name, feed in
+        let unsized = shots.map { ($0, feed, false) } + peeks.map { name, feed in
             ((name, NotchModel.Mode.peek, ViewMode.cards, 0, 0, true, false, false, WaitingStatus?.none, Placement.notch), feed, false)
         } + prompts.map { name, feed, at, sheet, copied in
             ((name, NotchModel.Mode.expanded, ViewMode.cards, at.card, at.day, false, copied, false, WaitingStatus?.none, Placement.notch), feed, sheet)
@@ -101,6 +101,11 @@ enum Snapshot {
             + ["3a4-list-prompt-long", "3a5-list-prompt-long-open"].map {
                 (($0, NotchModel.Mode.expanded, ViewMode.list, 0, long.at.day, false, false, true, WaitingStatus?.none, Placement.notch), long.feed, false)
             }
+        // ⌘− at Small and ⌘+ at Large: the tip that says it's already there
+        let limits = ["3a8-list-text-smallest", "3a9-list-text-largest"].map {
+            (($0, NotchModel.Mode.expanded, ViewMode.list, 0, 0, false, false, false, WaitingStatus?.none, Placement.notch), feed, false)
+        }
+        let all = unsized + limits
         // List and the peek at the text sizes below Large: the same shots,
         // named "…-text-medium" and "…-text-small".
         let sized: Set<String> = ["2-peek", "2b-peek-short-story", "2c-peek-long-story",
@@ -114,7 +119,9 @@ enum Snapshot {
             // The List item under the pointer: the top story, or the last prompt
             let hovered = baseName.hasSuffix("-hover") && viewMode == .list
                 ? (listEnd ? feed.latest.cards.last { $0.item.isPrompt } : feed.latest.topStory)?.item.title : nil
-            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, hovered: hovered, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement, textSize: textSize)
+            let limit: TextSize.Limit? = baseName.hasSuffix("-text-smallest") ? .smallest : baseName.hasSuffix("-text-largest") ? .largest : nil
+            let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, hovered: hovered, promptSheetOpen: sheet, waitingStatus: waiting, placement: placement,
+                                           textSize: limit == .smallest ? .small : textSize, textSizeLimit: limit)
             if baseName.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
                 model.toggleListPrompt(feed.days[long.at.day].cards[long.at.card].item.title)
             }
