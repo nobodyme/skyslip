@@ -108,6 +108,10 @@ final class NotchController {
     /// starves the background mouse-moved events copied to a non-front app's
     /// menu, so the highlight freezes and skips items during a sweep.
     private var menuIsOpen = false
+    /// When the panel last appeared, in uptime: when it was made, when it last
+    /// went from showing nothing to a pill, a peek or the day, and when macOS
+    /// last changed its mind about whether it's visible (`isSteadilyShown`).
+    private var appearedAt = ProcessInfo.processInfo.systemUptime
     /// Counts the placement fades, so a fade's end that's been overtaken does nothing.
     private var placementFadeGeneration = 0
 
@@ -243,7 +247,9 @@ final class NotchController {
         // On becoming visible, rebuild the views at their current state.
         NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: panel)
             .sink { [weak self] _ in
-                guard let self, self.panel.occlusionState.contains(.visible) else { return }
+                guard let self else { return }
+                self.appearedAt = ProcessInfo.processInfo.systemUptime
+                guard self.panel.occlusionState.contains(.visible) else { return }
                 DebugHooks.log("became visible in \(self.model.mode); rebuilding views")
                 self.model.renderToken += 1
                 // A pop held back because the panel wasn't visible yet goes out now.
@@ -348,6 +354,19 @@ final class NotchController {
                 if self.debugHooks != nil { DebugHooks.log("placement fade done, alpha=\(self.panel.alphaValue)") }
             }
         })
+    }
+
+    /// Whether the panel shows a pill, a peek or the day. In Menu Bar mode the
+    /// closed panel is see-through, whatever the mode.
+    private var isShown: Bool { model.mode != .hidden && panel.alphaValue > 0 }
+
+    /// Whether the panel has been showing something, where people can see it,
+    /// for as long as an animation takes. SwiftUI's animation clock can fail
+    /// to run for a panel that has just appeared or just become visible
+    /// (`scheduleRebuild`), and not otherwise.
+    private var isSteadilyShown: Bool {
+        isShown && panel.isOnActiveSpace && panel.occlusionState.contains(.visible)
+            && ProcessInfo.processInfo.systemUptime - appearedAt > 0.5
     }
 
     /// The panel's alpha when no fade is running: in Menu Bar mode it's
@@ -503,6 +522,9 @@ final class NotchController {
 
     private func apply(_ mode: NotchModel.Mode) {
         if debugHooks != nil { DebugHooks.log("apply \(mode) placement=\(model.placement.rawValue) visible=\(panel.occlusionState.contains(.visible))") }
+        // Asked before anything below changes the panel.
+        let wasSteadilyShown = isSteadilyShown
+        if !isShown && mode != .hidden { appearedAt = ProcessInfo.processInfo.systemUptime }
         shrinkTimer?.invalidate()
         shrinkTimer = nil
         rebuildTimer?.invalidate()
@@ -545,7 +567,7 @@ final class NotchController {
                     self.panel.makeKey()
                 }
             }
-            scheduleRebuild(for: mode)
+            scheduleRebuild(for: mode, wasSteadilyShown: wasSteadilyShown)
             return
         }
 
@@ -570,7 +592,7 @@ final class NotchController {
         // (just after it appears, or right after it becomes visible), and a stalled
         // animation stays on its first frame. Once the animation should be done,
         // rebuild the views at the final state. If it ran normally, nothing changes.
-        scheduleRebuild(for: mode)
+        scheduleRebuild(for: mode, wasSteadilyShown: wasSteadilyShown)
         // Hidden, it's only the notch: let clicks fall through to the menu bar.
         panel.ignoresMouseEvents = mode == .hidden
         if mode == .expanded {
@@ -592,12 +614,24 @@ final class NotchController {
     /// Runs in `.common` RunLoop modes so collapsing still finishes cleanly even
     /// while a modal alert (`NSAlert.runModal`, e.g. Sparkle's "You're up to date!")
     /// holds the run loop in `.modalPanel` mode.
-    private func scheduleRebuild(for mode: NotchModel.Mode) {
+    ///
+    /// Not after pulling the day down from a pill or a peek that was steadily
+    /// on screen (`wasSteadilyShown`), if the panel stays so: the clock was
+    /// running, and the rebuild would lay the whole day out a second time,
+    /// half a second into the open. Every other change still rebuilds: closing
+    /// too, as an alert can stop its animation part-way.
+    private func scheduleRebuild(for mode: NotchModel.Mode, wasSteadilyShown: Bool) {
         rebuildTimer?.invalidate()
+        let appearedAt = appearedAt
         let timer = Timer(timeInterval: 0.5, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.model.mode == mode else { return }
                 self.rebuildTimer = nil
+                if mode == .expanded, wasSteadilyShown, self.appearedAt == appearedAt,
+                   self.panel.isOnActiveSpace, self.panel.occlusionState.contains(.visible) {
+                    if self.debugHooks != nil { DebugHooks.log("no safeguard rebuild: the panel was on screen throughout") }
+                    return
+                }
                 self.model.renderToken += 1
             }
         }
