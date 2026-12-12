@@ -9,3 +9,6 @@ DerivedData/
 .claude/worktrees/
 .claude/artifacts/
 .claude/settings.local.json
+
+# Demo videos and the files that build them: kept locally, never committed
+demo/videos/
