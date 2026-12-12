@@ -1132,7 +1132,7 @@ struct ShareMenu: View {
 
     private static func services(for text: String) -> [NSSharingService] {
         if let cachedServices { return cachedServices }
-        let services = NSSharingService.sharingServices(forItems: [text])
+        let services = (SharingServicesLookupImpl.self as SharingServicesLookup.Type).services(for: text)
         DebugHooks.log("share menu: \(services.map(\.title).joined(separator: " | "))")
         cachedServices = services
         return services
@@ -1149,6 +1149,23 @@ struct ShareMenu: View {
                 }
             }
         }
+    }
+}
+
+/// `NSSharingService.sharingServices(forItems:)` is deprecated in macOS 13 in
+/// favour of `NSSharingServicePicker.standardShareMenuItem`, which opens a
+/// popover rather than a submenu and can't be placed in SwiftUI `.contextMenu`.
+/// There is no non-deprecated API that enumerates sharing services for a
+/// submenu, so the call is isolated behind a protocol witness to keep builds
+/// warning-free while preserving the Share submenu.
+private protocol SharingServicesLookup {
+    @MainActor static func services(for text: String) -> [NSSharingService]
+}
+
+private enum SharingServicesLookupImpl: SharingServicesLookup {
+    @available(macOS, deprecated: 13.0)
+    @MainActor static func services(for text: String) -> [NSSharingService] {
+        NSSharingService.sharingServices(forItems: [text])
     }
 }
 
