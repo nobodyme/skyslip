@@ -60,13 +60,21 @@ struct WhatsNewLayer: View {
         case .list:
             let room = NotchLayout.size(for: .expanded, model: model).height - model.topInset
                 - NotchLayout.Cards.navTop - NotchLayout.Cards.navHeight - NotchLayout.Cards.navBottom - 16
-            // As tall as the notes, or the panel's height with the notes scrolling.
-            ViewThatFits(in: .vertical) {
-                WhatsNewSheet(model: model, sheet: sheet, fills: false)
-                WhatsNewSheet(model: model, sheet: sheet, fills: true)
+            ZStack(alignment: .top) {
+                // The day dims under the notes, so none of it shows at their
+                // edges, and a click on it puts the notes away.
+                Color.black.opacity(0.82)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.closeWhatsNew() }
+                    .accessibilityHidden(true)
+                // As tall as the notes, or the panel's height with the notes scrolling.
+                ViewThatFits(in: .vertical) {
+                    WhatsNewSheet(model: model, sheet: sheet, fills: false)
+                    WhatsNewSheet(model: model, sheet: sheet, fills: true)
+                }
+                .frame(maxHeight: room, alignment: .top)
+                .padding(.horizontal, 16)
             }
-            .frame(maxHeight: room, alignment: .top)
-            .padding(.horizontal, 16)
         }
     }
 }

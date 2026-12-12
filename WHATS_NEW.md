@@ -1,8 +1,10 @@
 # What's new
 
-What changed in each version, for the people using the app. The app ships with this file, and *What's New in SkySlip…* in its right-click menu shows the versions a person hasn't read yet. It lists only what people will notice and can try. Versions with nothing like that have no section.
+What changed in each version, for the people using the app. The app ships with this file, and *What's New in SkySlip…* in its right-click menu shows the versions a person hasn't read yet. It lists what people will notice, can try, or will feel, like faster scrolling or longer battery life. Versions with nothing like that have no section.
 
-How to write a note, and how a release stamps `## Next
+How to write a note, and how a release stamps `## Next` with its version, is in [DEVELOPMENT.md](DEVELOPMENT.md#whats-new).
+
+## Next
 
 - **What's New in SkySlip.** Right-click the notch and choose What's New in SkySlip… to see what changed since you last looked. <!-- icon: sparkles -->
 
@@ -12,6 +14,7 @@ How to write a note, and how a release stamps `## Next
 - **Copy or share a whole post.** ⌘C copies the story you're on. Right-click a story to share it. <!-- icon: doc.on.doc -->
 - **Pick your text size.** Large, Medium or Small for List, from the right-click menu, or ⌘+ and ⌘−. <!-- icon: textformat.size -->
 - **Copy a prompt from List.** Each prompt sits on its own panel with a Copy icon. Long ones fold open. <!-- icon: text.bubble -->
+- **Faster scrolling.** List scrolls smoothly, even through a long day. <!-- icon: hare -->
 
 ## 0.2.16
 
@@ -28,3 +31,4 @@ How to write a note, and how a release stamps `## Next
 ## 0.2.10
 
 - **Menu Bar mode.** When another app has the notch, SkySlip moves to the menu bar. Or choose Move to Menu Bar. <!-- icon: menubar.rectangle -->
+- **Easier on your battery.** Uses less energy while it waits for the next edition. <!-- icon: leaf -->

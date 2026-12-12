@@ -71,6 +71,8 @@ public struct WhatsNew: Equatable, Sendable {
                     throw ParseError(line: number, reason: "a heading must be a version like 0.2.17, or Next")
                 }
                 current = Release(version: version, items: [])
+            } else if current == nil, line.hasPrefix("- ") {
+                throw ParseError(line: number, reason: "a note needs a version heading above it: ## Next or ## X.Y.Z")
             } else if current == nil || line.isEmpty {
                 continue
             } else if line.hasPrefix("- ") {

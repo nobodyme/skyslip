@@ -54,6 +54,19 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertThrowsError(try WhatsNew.parse("## 0.2.17\n- **Title only.**\n"))
     }
 
+    func testRejectsANoteAboveEveryHeading() {
+        // It would never show: nothing says which version it belongs to.
+        XCTAssertThrowsError(try WhatsNew.parse("# What's new\n\n- **A.** b.\n\n## 0.2.17\n- **C.** d.\n")) { error in
+            XCTAssertEqual((error as? WhatsNew.ParseError)?.line, 3)
+        }
+    }
+
+    func testTheShippedNotesHaveNext() throws {
+        // What the next release ships sits under ## Next until it's stamped.
+        let text = try String(contentsOf: Self.file, encoding: .utf8)
+        XCTAssertTrue(text.components(separatedBy: .newlines).contains("## Next"))
+    }
+
     func testRejectsAHeadingThatIsNotAVersion() {
         XCTAssertThrowsError(try WhatsNew.parse("## Soon\n- **A.** b.\n"))
     }
