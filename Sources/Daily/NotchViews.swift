@@ -1620,16 +1620,16 @@ struct Poster: View {
         .padding(.top, 6)
     }
 
-    /// Icon only, at the end of the handle's row, always shown. On a story card
-    /// it copies the story (Copy); on a prompt card, the prompt (Copy prompt),
-    /// the one thing worth taking from it. A tick for 2 seconds once copied, as
-    /// on the blog's Cards. Its 30pt target reaches past the row, so it doesn't
-    /// push the row apart.
+    /// Icon only, at the end of the handle's row, always shown. It copies the
+    /// whole post (Copy) on every card, a prompt's included, as the List's
+    /// icon after the links does. On a prompt card, right-clicking it offers
+    /// Copy prompt first, then Copy: a click already copies the post. A tick
+    /// for 2 seconds once either is copied, as on the blog's Cards. Its 30pt
+    /// target reaches past the row, so it doesn't push the row apart.
     private func copyButton(ink: Color) -> some View {
         let isPrompt = card.item.isPrompt
-        let label = isPrompt ? "Copy prompt" : "Copy"
-        let copied = model.isCopied(card.item, isPrompt ? .prompt : .post)
-        return Button { isPrompt ? model.copyPrompt(card.item) : model.copyPost(card.item) } label: {
+        let copied = model.isCopied(card.item, .post) || (isPrompt && model.isCopied(card.item, .prompt))
+        return Button { model.copyPost(card.item) } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 13, weight: copied ? .bold : .medium))
                 .foregroundStyle(ink.opacity(0.85))
@@ -1637,11 +1637,24 @@ struct Poster: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .dragsOut(card.item, text: card.item.copyIconText(in: .cards), model: model, from: "cards copy icon")
+        .dragsOut(card.item, text: card.item.copyText, model: model, from: "cards copy icon")
+        .contextMenu {
+            if isPrompt {
+                Button("Copy prompt") { model.copyPrompt(card.item) }
+                Button("Copy") { model.copyPost(card.item) }
+            } else {
+                ItemMenu(model: model, item: card.item)
+                Divider()
+                NotchMenu(model: model)
+            }
+        }
         .padding(.vertical, -7)
         .padding(.trailing, -7)
-        .help(copied ? "Copied" : "\(label), or drag it out")
-        .accessibilityLabel(copied ? "Copied" : label)
+        .help(copied ? "Copied" : isPrompt ? "Copy, or drag it out. Right-click for Copy prompt." : "Copy, or drag it out")
+        .accessibilityLabel(copied ? "Copied" : "Copy")
+        .accessibilityActions {
+            if isPrompt { Button("Copy prompt") { model.copyPrompt(card.item) } }
+        }
     }
 
     /// A click opens the post. A drag moves the poster with the mouse, as on the
