@@ -6,6 +6,8 @@ How to write a note, and how a release stamps `## Next` with its version, is in 
 
 ## Next
 
+- **Reduce Motion respected.** With Reduce Motion on in System Settings, the notch fades between views instead of growing and sliding. <!-- icon: accessibility -->
+
 ## 0.2.18
 
 - **What's New in SkySlip.** Right-click the notch and choose What's New in SkySlip… to see what changed since you last looked. <!-- icon: sparkles -->
