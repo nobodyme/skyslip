@@ -15,7 +15,7 @@ import DailyCore
 ///   scripts/debug.sh click:<x>,<y>   (points from the panel's top-left)
 ///   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (press, move dy points down (negative is up) over ms, release)
 ///   scripts/debug.sh swipe:up | swipe:down | swipe:left | swipe:right | swipe:flick | wheel:up | wheel:down
-///   scripts/debug.sh menu | menu:<item> | menu@<x>,<y>[:<item>] | about | bug-url
+///   scripts/debug.sh menu | menu:<item> | menu@<x>,<y>[:<item>] | menu-click@<x>,<y>[:<item>] | about | bug-url
 ///   scripts/debug.sh listen | listen-toggle | listen-next | listen-prev | listen-stop
 ///   scripts/debug.sh feed:<path>   (show this feed file as if just fetched; inside the container)
 ///
@@ -23,7 +23,10 @@ import DailyCore
 /// and closes it again. `menu:<item>` types the item's name, as a person can
 /// in any menu, presses → to open its submenu, and captures both together.
 /// `menu@<x>,<y>` right-clicks that point instead (points from the panel's
-/// top-left), so a story's own menu opens. `about` opens the About window and captures it.
+/// top-left), so a story's own menu opens. `menu-click@<x>,<y>` left-clicks
+/// that point instead, for a menu a button opens (a card's "+3 more"), and
+/// with `:<item>` chooses that item: it presses ↓ down to it and Return, as
+/// a person can. `about` opens the About window and captures it.
 /// `bug-url` logs the link *Report a bug…* would open, without opening it.
 ///
 ///   scripts/debug.sh check-updates | windows | quit
@@ -91,7 +94,7 @@ final class DebugHooks {
             .sink { Self.log("listening \($0)") }
             .store(in: &cancellables)
         Publishers.CombineLatest(model.$state, model.$viewMode)
-            .map { state, view in (state.mode, view, state.dayIndex, state.cardIndex, state.isPromptSheetOpen) }
+            .map { state, view in (state.mode, view, state.dayIndex, state.cardIndex, state.isSheetOpen) }
             .removeDuplicates { $0 == $1 }
             .dropFirst()
             .debounce(for: .milliseconds(700), scheduler: RunLoop.main)
@@ -158,6 +161,12 @@ final class DebugHooks {
             let xy = rest[0].split(separator: ",").compactMap { Double($0) }
             guard xy.count == 2 else { Self.log("bad point \(menu)"); break }
             openAndCaptureMenu(submenu: rest.count > 1 ? rest[1] : nil, at: NSPoint(x: xy[0], y: xy[1]))
+        case let menu where menu.hasPrefix("menu-click@"):
+            // menu-click@<x>,<y>[:<item>]
+            let rest = menu.dropFirst(11).split(separator: ":", maxSplits: 1).map(String.init)
+            let xy = rest[0].split(separator: ",").compactMap { Double($0) }
+            guard xy.count == 2 else { Self.log("bad point \(menu)"); break }
+            openAndCaptureMenu(at: NSPoint(x: xy[0], y: xy[1]), leftClick: true, choose: rest.count > 1 ? rest[1] : nil)
         case "about": showAndCaptureAbout()
         case "whats-new": model.showWhatsNew()
         case let seen where seen.hasPrefix("whats-new-seen:"):
@@ -299,7 +308,7 @@ final class DebugHooks {
     /// A right-click in the middle of the panel. The menu runs its own event
     /// loop until it closes, so the capture and the close are set up first,
     /// on the menu's own start notification.
-    private func openAndCaptureMenu(submenu: String? = nil, at point: NSPoint? = nil) {
+    private func openAndCaptureMenu(submenu: String? = nil, at point: NSPoint? = nil, leftClick: Bool = false, choose: String? = nil) {
         // Menus open on the main thread, and a nil queue calls back right there.
         menuObserver = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] note in
             MainActor.assumeIsolated {
@@ -332,7 +341,24 @@ final class DebugHooks {
                         } else if let number = menus.first {
                             self?.capture("menu", window: number)
                         }
-                        self?.openMenu?.cancelTracking()
+                        if let choose, let panel = self?.panel, let menu = self?.openMenu,
+                           let index = menu.items.firstIndex(where: { $0.title == choose }) {
+                            // ↓ to the item, then Return chooses it.
+                            Self.log("menu choose \(choose)")
+                            let keys = Array(repeating: (UInt16(125), "\u{F701}"), count: index + 1) + [(UInt16(36), "\r")]
+                            for (index, (code, characters)) in keys.enumerated() {
+                                let timer = Timer(timeInterval: 0.08 * Double(index + 1), repeats: false) { _ in
+                                    if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                    windowNumber: panel.windowNumber, context: nil, characters: characters,
+                                                                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) {
+                                        NSApp.postEvent(event, atStart: false)
+                                    }
+                                }
+                                RunLoop.main.add(timer, forMode: .common)
+                            }
+                        } else {
+                            self?.openMenu?.cancelTracking()
+                        }
                         self?.openMenu = nil
                     }
                 }
@@ -341,9 +367,18 @@ final class DebugHooks {
         }
         // Points from the panel's top-left; the event's are from its bottom-left
         let location = point.map { NSPoint(x: $0.x, y: panel.frame.height - $0.y) } ?? NSPoint(x: panel.frame.width / 2, y: panel.frame.height - 12)
-        if let event = NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                          windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
-            NSApp.postEvent(event, atStart: false)
+        guard leftClick else {
+            if let event = NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                NSApp.postEvent(event, atStart: false)
+            }
+            return
+        }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                NSApp.postEvent(event, atStart: false)
+            }
         }
     }
 

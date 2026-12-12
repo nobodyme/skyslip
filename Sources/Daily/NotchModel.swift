@@ -43,7 +43,7 @@ final class NotchModel: ObservableObject {
         didSet {
             preferences.viewMode = viewMode
             // The sheet sits over a card; List has none.
-            if viewMode != .cards { closePromptSheet() }
+            if viewMode != .cards { closeSheet() }
         }
     }
     /// Which of ↑ and ↓ brings the next card, swapped from the right-click menu.
@@ -218,7 +218,7 @@ final class NotchModel: ObservableObject {
     var isUnread: Bool { state.isUnread }
     var day: Feed.Day? { state.day }
     var cards: [Card] { state.cards }
-    var isPromptSheetOpen: Bool { state.isPromptSheetOpen }
+    var isSheetOpen: Bool { state.isSheetOpen }
     var latestFetchedDay: String? { rawFeed?.latest.date }
 
     // MARK: Feed
@@ -293,7 +293,7 @@ final class NotchModel: ObservableObject {
     func showWhatsNew() {
         guard let sheet = whatsNewSheet else { return }
         markWhatsNewRead()
-        closePromptSheet()
+        closeSheet()
         if mode != .expanded { expand() }
         guard mode == .expanded else { return }
         whatsNew = sheet
@@ -422,17 +422,18 @@ final class NotchModel: ObservableObject {
         state.showToday()
     }
 
-    /// "Show full prompt": the card's whole prompt in a sheet over it.
-    func openPromptSheet() {
-        state.openPromptSheet()
-        DebugHooks.log("promptSheet open=\(state.isPromptSheetOpen) card=\(state.cardIndex)")
+    /// "Show full prompt" or "Show full story": the card's whole prompt or
+    /// story in a sheet over it.
+    func openSheet() {
+        state.openSheet()
+        DebugHooks.log("sheet open=\(state.isSheetOpen) card=\(state.cardIndex)")
     }
 
     /// The sheet's × or Esc. Moving to another card or day closes it too (NotchState).
-    func closePromptSheet() {
-        guard state.isPromptSheetOpen else { return }
-        state.closePromptSheet()
-        DebugHooks.log("promptSheet open=false")
+    func closeSheet() {
+        guard state.isSheetOpen else { return }
+        state.closeSheet()
+        DebugHooks.log("sheet open=false")
     }
 
     /// List's "Show full prompt" opens a long prompt in place; "Show less" folds it.
@@ -720,6 +721,7 @@ final class NotchModel: ObservableObject {
                 peekTimer = nil
             case .openURL(let url):
                 guard url.isSafeHTTPS else { break }
+                DebugHooks.log("open \(url.absoluteString)")
                 NSWorkspace.shared.open(url)
             }
         }
@@ -754,7 +756,7 @@ final class NotchModel: ObservableObject {
         unread: Bool,
         copied: Bool = false,
         hovered: String? = nil,
-        promptSheetOpen: Bool = false,
+        sheetOpen: Bool = false,
         waitingStatus: WaitingStatus? = nil,
         placement: Placement = .notch,
         draggedCard: Int? = nil,
@@ -772,7 +774,7 @@ final class NotchModel: ObservableObject {
         model.placement = placement
         model.textSize = textSize
         model.textSizeLimit = textSizeLimit
-        model.state = NotchState.preview(feed: feed, mode: mode, cardIndex: cardIndex, dayIndex: dayIndex, unread: unread, promptSheetOpen: promptSheetOpen)
+        model.state = NotchState.preview(feed: feed, mode: mode, cardIndex: cardIndex, dayIndex: dayIndex, unread: unread, sheetOpen: sheetOpen)
         model.viewMode = viewMode
         model.waitingStatus = waitingStatus
         model.geometry = geometry

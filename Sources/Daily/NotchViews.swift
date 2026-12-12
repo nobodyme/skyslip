@@ -1402,6 +1402,9 @@ struct Poster: View {
     static let size = CGSize(width: 420, height: 490)
     /// The poster's text inset, left and right.
     static let padding: CGFloat = 20
+    /// The Copy icon's width in its row: its 30pt target less the 7pt it
+    /// reaches past the row's end.
+    private static let copyIconWidth: CGFloat = 23
 
     @ObservedObject var model: NotchModel
     let card: Card
@@ -1434,21 +1437,20 @@ struct Poster: View {
     @GestureState private var isGestureActive = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The prompt sheet slides up like the mock's `cubic-bezier(.2, .8, .2, 1)`.
+    /// A card's sheet slides up like the mock's `cubic-bezier(.2, .8, .2, 1)`.
     private static let sheetMotion = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.32)
 
     var body: some View {
         let ink = Color(hex: card.section.ink)
         let layout = CardLayout.of(card.item)
+        let number = Text(card.number)
+            .font(Theme.heading(96, .heavy))
+            .kerning(-5)
+            .foregroundStyle(ink.opacity(layout == .prompt || layout == .denseHeadline ? 0.08 : 0.12))
+            .padding(.trailing, 16)
+            .offset(y: 12)
+            .accessibilityHidden(true)
         ZStack(alignment: .bottomTrailing) {
-            Text(card.number)
-                .font(Theme.heading(96, .heavy))
-                .kerning(-5)
-                .foregroundStyle(ink.opacity(layout == .prompt || layout == .denseHeadline ? 0.08 : 0.12))
-                .padding(.trailing, 16)
-                .offset(y: 12)
-                .accessibilityHidden(true)
-
             Group {
                 switch layout {
                 case .prompt:
@@ -1461,17 +1463,25 @@ struct Poster: View {
             .padding(.vertical, 18)
             .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
 
-            if layout == .prompt, model.isPromptSheetOpen {
-                promptSheet(ink: ink)
-                    .frame(width: Self.size.width, height: Self.size.height)
-                    .background(Color(card.poster))
-                    .transition(.move(edge: .bottom))
-                    .zIndex(1)
+            if model.isSheetOpen {
+                Group {
+                    if layout == .prompt { promptSheet(ink: ink) } else { storySheet(ink: ink) }
+                }
+                .frame(width: Self.size.width, height: Self.size.height)
+                .background(Color(card.poster))
+                .transition(.move(edge: .bottom))
+                .zIndex(1)
             }
+        }
+        // The big number, behind the card, unless the story had to give way
+        // (set smaller, cut, or a hook over 5 lines): then the links and Copy
+        // icon would sit on it.
+        .backgroundPreferenceValue(CrowdedKey.self, alignment: .bottomTrailing) { crowded in
+            if !crowded { number }
         }
         // However it opens or closes (its buttons, Esc), the sheet slides; with
         // Reduce motion it just appears and goes.
-        .animation(reduceMotion ? nil : Self.sheetMotion, value: model.isPromptSheetOpen)
+        .animation(reduceMotion ? nil : Self.sheetMotion, value: model.isSheetOpen)
         .foregroundStyle(ink)
         .frame(width: Self.size.width, height: Self.size.height)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(card.poster)))
@@ -1489,7 +1499,7 @@ struct Poster: View {
         .animation(.easeOut(duration: 0.15), value: model.draggedItem == card.item)
         // With the sheet up, only its own buttons and scrolling take input: no
         // click through to the post, no dragging the card from under it.
-        .gesture(pressOrDrag, including: model.isPromptSheetOpen ? .subviews : .all)
+        .gesture(pressOrDrag, including: model.isSheetOpen ? .subviews : .all)
         .onChange(of: isGestureActive) { _, active in
             guard !active else { return }
             let token = dragToken
@@ -1521,48 +1531,198 @@ struct Poster: View {
         .kerning(0.8)
     }
 
-    /// Story card: a 21pt Semibold headline over a 16pt Regular gist in system
-    /// sans, with compact and dense step-downs if a story headline is unusually
-    /// long. Semibold, not Bold: next to the blog's Cards, which set headlines in
-    /// Inter at 650, a Bold system-font headline read heavier.
-    /// As on the blog's Cards, the headline's lines are balanced and the gist
-    /// never ends on a word of its own.
+    /// Story card: a 21pt Semibold headline over a 16pt Regular hook in system
+    /// sans, a little smaller for a headline over 180 characters and smaller
+    /// still over 300 (`StoryType.of`). Semibold, not Bold: next to the blog's
+    /// Cards, which set headlines in Inter at 650, a Bold system-font headline
+    /// read heavier. As on the blog's Cards, the headline's lines are balanced
+    /// and the hook never ends on a word of its own.
+    ///
+    /// The card never scrolls and never clips the story: it keeps 28pt clear
+    /// above and below it. A story that doesn't fit that way at its own size
+    /// (or whose hook runs past 5 lines there) steps down through
+    /// `StoryType.smaller` while the hook can stay at 14pt or more. Only past
+    /// that is the hook cut, the most of it that fits under a fade, with "Show
+    /// full story" opening the whole story in a sheet.
     private func standardBody(ink: Color, layout: CardLayout) -> some View {
-        let (titleSize, codeSize, titleWeight, tracking, titleLeading, gistSize, spacing):
-            (CGFloat, CGFloat, Font.Weight, CGFloat, CGFloat, CGFloat, CGFloat) = switch layout {
-            case .compactHeadline:
-                (18, 16.5, .semibold, -0.3, 2.5, 15.5, 11)
-            case .denseHeadline:
-                (15, 14, .medium, -0.15, 3, 14.5, 10)
-            case .standard, .prompt:
-                (21, 19, .semibold, -0.4, 2.5, 16, 12)
+        let steps = StoryType.steps(for: layout) { hookLines(type: $0) }
+        let floor = StoryType.floor
+        let cuts = StoryType.cuts(hookLines: hookLines(type: floor))
+        // Measured here, not in the candidates: measuring lays out a hosting
+        // view, which SwiftUI doesn't allow while it builds `ViewThatFits`'s.
+        let cutLineHeight = cuts.isEmpty ? 0 : WrapWidths.naturalLineHeight(size: floor.gistSize)
+        return ViewThatFits(in: .vertical) {
+            ForEach(steps.indices, id: \.self) { index in
+                storyStack(ink: ink, type: steps[index], cut: nil, cutLineHeight: 0,
+                           crowded: index > 0 || hookLines(type: steps[index]) > StoryType.roomyHookLines)
             }
-        let textWidth = Self.size.width - 2 * Self.padding
+            // Negative ids, apart from the steps' indices.
+            ForEach(cuts.map { -$0 }, id: \.self) { id in
+                storyStack(ink: ink, type: floor, cut: -id, cutLineHeight: cutLineHeight, crowded: true)
+            }
+        }
+    }
 
+    /// How many lines the hook takes at `type`'s size.
+    private func hookLines(type: StoryType) -> Int {
+        guard let gist = card.item.gist else { return 0 }
+        return WrapWidths.lineCount(gist, size: type.gistSize, width: Self.size.width - 2 * Self.padding)
+    }
+
+    /// The header row, then the story in `type` with 28pt clear above and
+    /// below it, its hook cut at `cut` lines if given (`cutLineHeight` being
+    /// SwiftUI's line height at its size). `crowded` hides the card's big number.
+    private func storyStack(ink: Color, type: StoryType, cut: Int?, cutLineHeight: CGFloat, crowded: Bool) -> some View {
+        let textWidth = Self.size.width - 2 * Self.padding
+        let weight = type.weight.font
         return VStack(alignment: .leading, spacing: 0) {
             headerRow
                 .layoutPriority(2)
-            Spacer(minLength: 10)
-            VStack(alignment: .leading, spacing: spacing) {
+            Spacer(minLength: StoryType.gap)
+            VStack(alignment: .leading, spacing: type.spacing) {
                 Text(styled(card.item.title,
-                            font: Theme.body(titleSize, titleWeight),
-                            code: .system(size: codeSize, weight: titleWeight, design: .monospaced)))
-                    .kerning(tracking)
-                    .lineSpacing(titleLeading)
+                            font: Theme.body(type.titleSize, weight),
+                            code: .system(size: type.codeSize, weight: weight, design: .monospaced)))
+                    .kerning(type.tracking)
+                    .lineSpacing(type.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: WrapWidths.headline(card.item.title, size: titleSize, codeSize: codeSize, weight: titleWeight,
-                                                      kerning: tracking, maxWidth: textWidth),
+                    .frame(width: WrapWidths.headline(card.item.title, size: type.titleSize, codeSize: type.codeSize, weight: weight,
+                                                      kerning: type.tracking, maxWidth: textWidth),
                            alignment: .leading)
                 if let gist = card.item.gist {
-                    Text(styled(gist, font: Theme.body(gistSize, .regular), code: .system(size: gistSize - 1, design: .monospaced)))
-                        .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.88))
-                        .lineSpacing(5)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(width: WrapWidths.gist(gist, size: gistSize, maxWidth: textWidth), alignment: .leading)
+                    gistText(gist, ink: ink, size: type.gistSize, width: textWidth, cut: cut, lineHeight: cutLineHeight, opacity: type.gistOpacity)
                 }
                 sourceRow(ink: ink)
             }
-            Spacer(minLength: 10)
+            Spacer(minLength: StoryType.gap)
+        }
+        .preference(key: CrowdedKey.self, value: crowded)
+    }
+
+    /// The hook, whole, or cut at `cut` lines under a fade with "Show full
+    /// story" under it: the section's bright colour on a dark poster, its ink
+    /// on a light one.
+    @ViewBuilder
+    private func gistText(_ gist: String, ink: Color, size: CGFloat, width: CGFloat, cut: Int?, lineHeight: CGFloat, opacity: Double) -> some View {
+        let text = Text(styled(gist, font: Theme.body(size, .regular), code: .system(size: size - 1, design: .monospaced)))
+            .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : opacity))
+            .lineSpacing(5)
+            .fixedSize(horizontal: false, vertical: true)
+        if let cut {
+            // Down to the last line shown's descenders, short of the next line's tops.
+            let lines = CGFloat(cut)
+            let height = ceil(lines * lineHeight + (lines - 0.5) * 5)
+            VStack(alignment: .leading, spacing: 0) {
+                text
+                    .frame(width: width, alignment: .leading)
+                    .frame(height: height, alignment: .top)
+                    .clipped()
+                    .mask(
+                        VStack(spacing: 0) {
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                .frame(height: 30)
+                        }
+                    )
+                Button { model.openSheet() } label: {
+                    Text("Show full story")
+                        .font(Theme.body(13, .semibold))
+                        .foregroundStyle(card.section.hasDarkInk ? ink : Color(card.section.highlight))
+                        .frame(height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+                .padding(.bottom, -6)
+                .help("Show the whole story")
+            }
+        } else {
+            text.frame(width: WrapWidths.gist(gist, size: size, maxWidth: width), alignment: .leading)
+        }
+    }
+
+    /// "Show full story": the whole story over the card in its colour, laid
+    /// out as the prompt's sheet: the section and × where the card's header
+    /// row was, then the headline, hook, @handle and every link, scrolling.
+    /// No Copy button: the card's Copy icon already copies the story.
+    private func storySheet(ink: Color) -> some View {
+        let type = StorySheetType.of(CardLayout.of(card.item))
+        let titleSize = CGFloat(type.titleSize), gistSize = CGFloat(type.gistSize)
+        let story = VStack(alignment: .leading, spacing: type.gap) {
+            Text(styled(card.item.title, font: Theme.body(titleSize, .semibold), code: .system(size: titleSize - 1, weight: .semibold, design: .monospaced)))
+                .kerning(-0.25)
+                .lineSpacing(2.5)
+                .fixedSize(horizontal: false, vertical: true)
+            if let gist = card.item.gist {
+                Text(styled(gist, font: Theme.body(gistSize), code: .system(size: gistSize - 1, design: .monospaced)))
+                    .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : type.gistOpacity))
+                    .lineSpacing(WrapWidths.lineSpacing(size: gistSize, lineHeight: 1.5))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // Who posted it and every link, right after the hook, as a story
+            // ends in List.
+            WrappingRow(spacing: 12, lineSpacing: 7) {
+                Text("@\(card.item.handle)")
+                ForEach(Array(card.item.extras.enumerated()), id: \.offset) { _, extra in
+                    Button { model.open(extra.url) } label: { Text("\(extra.label) ↗").underline() }
+                        .buttonStyle(.plain)
+                }
+            }
+            .font(Theme.body(12.5, .medium))
+            .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.8))
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        return VStack(alignment: .leading, spacing: 12) {
+            sheetHeader(card.section.heading, ink: ink)
+            sheetScroller(story)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .padding(.horizontal, Self.padding)
+        .padding(.top, 18)
+        .padding(.bottom, 18)
+    }
+
+    /// A sheet's title, where the card's header row was, and its × at the end.
+    private func sheetHeader(_ title: String, ink: Color) -> some View {
+        HStack {
+            Text(title.uppercased())
+                .font(Theme.heading(10, .semibold))
+                .kerning(0.8)
+                .foregroundStyle(ink.opacity(0.66))
+            Spacer()
+            Button { model.closeSheet() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(ink)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.vertical, -9)
+            .padding(.trailing, -8)
+            .help("Close (Esc)")
+            .accessibilityLabel("Close")
+        }
+        .frame(height: 12)
+    }
+
+    /// A sheet's text, scrolling. Scrolling it doesn't page cards: the pager
+    /// leaves a scroll alone while the sheet is up.
+    @ViewBuilder
+    private func sheetScroller(_ content: some View) -> some View {
+        if isSnapshot {
+            // ImageRenderer draws nothing inside a ScrollView: show the top of it.
+            GeometryReader { space in
+                content.frame(width: space.size.width, height: space.size.height, alignment: .top).clipped()
+            }
+        } else {
+            ScrollView(.vertical) {
+                // Room on the right for the scroller, which overlays the text.
+                content.padding(.trailing, 8)
+            }
+            .padding(.trailing, -8)
+            .scrollIndicators(.automatic)
         }
     }
 
@@ -1574,31 +1734,73 @@ struct Poster: View {
     /// A prompt longer than 7 lines stops there under a fade, with "Show full
     /// prompt" opening the whole of it in a sheet over the card. The card itself
     /// never scrolls, so a swipe anywhere on it pages to the next card.
+    /// A headline too long to leave room for that steps down in size
+    /// (`PromptType.headlineSizes`), then the prompt is cut shorter, down to
+    /// 2 lines, so "Show full prompt", the @handle and Copy stay on the card.
     private func promptBody(ink: Color) -> some View {
+        let sizes = PromptType.headlineSizes
+        let width = Self.size.width - 2 * Self.padding
+        let type = PromptType.of(card.item.title)
+        let lines = WrapWidths.lineCount(quotedPrompt, size: CGFloat(type.size), width: width)
+        // Measured here, not in the candidates: measuring lays out a hosting
+        // view, which SwiftUI doesn't allow while it builds `ViewThatFits`'s.
+        let metrics = PromptMetrics(type: type, headlineSizes: sizes.map { CGFloat($0) })
+        return ViewThatFits(in: .vertical) {
+            ForEach(sizes.indices, id: \.self) { index in
+                promptStack(ink: ink, size: index, metrics: metrics, limit: PromptType.maxLines, crowded: index > 0)
+            }
+            // Negative ids, apart from the sizes' indices.
+            ForEach(PromptType.cuts(lines: lines).map { -$0 }, id: \.self) { id in
+                promptStack(ink: ink, size: sizes.count - 1, metrics: metrics, limit: -id, crowded: true)
+            }
+        }
+    }
+
+    /// What a prompt card's candidates need measured.
+    private struct PromptMetrics {
+        let headlineSizes: [CGFloat]
+        /// The headline's `.lineSpacing` at each size: 1.24 lines.
+        let headlineSpacings: [CGFloat]
+        /// The headline's last line to the prompt's first capitals is the same
+        /// whatever the prompt's size: 12pt to a 15pt prompt's box, less for
+        /// bigger type, which starts lower in its box.
+        let headlineGap: CGFloat
+        let promptLineHeight: CGFloat
+        let promptSpacing: CGFloat
+
+        @MainActor init(type: PromptType, headlineSizes: [CGFloat]) {
+            let size = CGFloat(type.size)
+            self.headlineSizes = headlineSizes
+            headlineSpacings = headlineSizes.map { WrapWidths.lineSpacing(size: $0, lineHeight: 1.24) }
+            headlineGap = 12 + WrapWidths.capTop(size: 15) - WrapWidths.capTop(size: size)
+            promptLineHeight = WrapWidths.naturalLineHeight(size: size)
+            promptSpacing = WrapWidths.lineSpacing(size: size, lineHeight: type.lineHeight)
+        }
+    }
+
+    /// The header row, the headline at `metrics.headlineSizes[size]`, and the
+    /// prompt cut at `limit` lines. `crowded` hides the card's big number.
+    private func promptStack(ink: Color, size index: Int, metrics: PromptMetrics, limit: Int, crowded: Bool) -> some View {
         let textWidth = Self.size.width - 2 * Self.padding
-        // The headline's last line to the prompt's first capitals is the same
-        // whatever the prompt's size: 12pt to a 15pt prompt's box, less for
-        // bigger type, which starts lower in its box.
-        let promptSize = CGFloat(PromptType.of(card.item.title).size)
-        let headlineGap = 12 + WrapWidths.capTop(size: 15) - WrapWidths.capTop(size: promptSize)
+        let size = metrics.headlineSizes[index]
         return VStack(alignment: .leading, spacing: 0) {
             headerRow
                 .layoutPriority(2)
             Spacer(minLength: 12)
 
             if let gist = card.item.gist {
-                let size: CGFloat = 18.5, kerning = -0.025 * size
+                let kerning = -0.025 * size
                 Text(styled(gist, font: Theme.body(size, .semibold), code: .system(size: size - 1, weight: .semibold, design: .monospaced)))
                     .kerning(kerning)
-                    .lineSpacing(WrapWidths.lineSpacing(size: size, lineHeight: 1.24))
+                    .lineSpacing(metrics.headlineSpacings[index])
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(width: WrapWidths.headline(gist, size: size, codeSize: size - 1, weight: .semibold,
                                                       kerning: kerning, maxWidth: textWidth),
                            alignment: .leading)
-                    .padding(.bottom, headlineGap)
+                    .padding(.bottom, metrics.headlineGap)
             }
 
-            promptText(ink: ink, width: textWidth)
+            promptText(ink: ink, width: textWidth, limit: limit, metrics: metrics)
                 .background(
                     GeometryReader { proxy in
                         Color.clear.preference(key: PromptFrameKey.self, value: proxy.frame(in: .named("poster")))
@@ -1614,19 +1816,19 @@ struct Poster: View {
 
             Spacer(minLength: 12)
         }
+        .preference(key: CrowdedKey.self, value: crowded)
     }
 
-    /// The prompt as the card's body: regular weight, 88% ink. Up to 7 lines it
-    /// shows whole; past that, the first 7 under a 40pt fade, and "Show full
+    /// The prompt as the card's body: regular weight, 88% ink. Up to `limit`
+    /// (7) lines it shows whole; past that, the first lines under a 40pt fade, and "Show full
     /// prompt" in the section's bright colour under them.
-    private func promptText(ink: Color, width: CGFloat) -> some View {
-        let type = PromptType.of(card.item.title)
-        let size = CGFloat(type.size)
-        let spacing = WrapWidths.lineSpacing(size: size, lineHeight: type.lineHeight)
+    private func promptText(ink: Color, width: CGFloat, limit: Int, metrics: PromptMetrics) -> some View {
+        let size = CGFloat(PromptType.of(card.item.title).size)
+        let spacing = metrics.promptSpacing
         let lines = WrapWidths.lineCount(quotedPrompt, size: size, width: width)
-        let isCut = lines > PromptType.maxLines
+        let isCut = lines > limit
         // Never wrap a 7-line prompt to 8 for the sake of its last line.
-        let textWidth = lines >= PromptType.maxLines ? width : WrapWidths.gist(quotedPrompt, size: size, maxWidth: width)
+        let textWidth = lines >= limit ? width : WrapWidths.gist(quotedPrompt, size: size, maxWidth: width)
         let text = Text(styled(quotedPrompt, font: Theme.body(size), code: .system(size: size - 1, design: .monospaced)))
             .lineSpacing(spacing)
             .foregroundStyle(ink.opacity(card.section.hasDarkInk ? 1 : 0.88))
@@ -1637,8 +1839,8 @@ struct Poster: View {
                 // Down to the last line shown's descenders, short of the next
                 // line's tops. That's the 7th, unless the cut falls on a blank
                 // line between paragraphs: then the one with words above it.
-                let lines = CGFloat(WrapWidths.linesShown(quotedPrompt, size: size, width: width, limit: PromptType.maxLines))
-                let height = ceil(lines * WrapWidths.naturalLineHeight(size: size) + (lines - 0.5) * spacing)
+                let lines = CGFloat(WrapWidths.linesShown(quotedPrompt, size: size, width: width, limit: limit))
+                let height = ceil(lines * metrics.promptLineHeight + (lines - 0.5) * spacing)
                 text
                     .frame(height: height, alignment: .top)
                     .clipped()
@@ -1649,7 +1851,7 @@ struct Poster: View {
                                 .frame(height: 40)
                         }
                     )
-                Button { model.openPromptSheet() } label: {
+                Button { model.openSheet() } label: {
                     Text("Show full prompt")
                         .font(Theme.body(13, .semibold))
                         .foregroundStyle(Color(card.section.highlight))
@@ -1672,29 +1874,14 @@ struct Poster: View {
     private func promptSheet(ink: Color) -> some View {
         let size: CGFloat = 15
         let copied = model.isCopied(card.item, .prompt)
+        let text = Text(styled(card.item.title, font: Theme.body(size), code: .system(size: size - 1, design: .monospaced)))
+            .lineSpacing(WrapWidths.lineSpacing(size: size, lineHeight: 1.55))
+            .foregroundStyle(ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("PROMPT")
-                    .font(Theme.heading(10, .semibold))
-                    .kerning(0.8)
-                    .foregroundStyle(ink.opacity(0.66))
-                Spacer()
-                Button { model.closePromptSheet() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(ink)
-                        .frame(width: 30, height: 30)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, -9)
-                .padding(.trailing, -8)
-                .help("Close (Esc)")
-                .accessibilityLabel("Close")
-            }
-            .frame(height: 12)
-
-            sheetText(ink: ink, size: size)
+            sheetHeader("Prompt", ink: ink)
+            sheetScroller(text)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
             Button { model.copyPrompt(card.item) } label: {
@@ -1718,38 +1905,46 @@ struct Poster: View {
         .padding(.bottom, 18)
     }
 
-    @ViewBuilder
-    private func sheetText(ink: Color, size: CGFloat) -> some View {
-        let text = Text(styled(card.item.title, font: Theme.body(size), code: .system(size: size - 1, design: .monospaced)))
-            .lineSpacing(WrapWidths.lineSpacing(size: size, lineHeight: 1.55))
-            .foregroundStyle(ink)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        if isSnapshot {
-            // ImageRenderer draws nothing inside a ScrollView: show the top of it.
-            GeometryReader { space in
-                text.frame(width: space.size.width, height: space.size.height, alignment: .top).clipped()
-            }
-        } else {
-            ScrollView(.vertical) {
-                // Room on the right for the scroller, which overlays the text.
-                text.padding(.trailing, 8)
-            }
-            .padding(.trailing, -8)
-            .scrollIndicators(.automatic)
-        }
-    }
-
     /// "@handle  link ↗  link ↗", the items set apart by space rather than dots.
     /// When it's too long for one line, a link that doesn't fit moves to the
     /// next line whole, as on the blog's Cards. In an `HStack` each link wrapped
-    /// inside its own narrow column instead.
+    /// inside its own narrow column instead. It keeps to 2 lines: past that,
+    /// the links that fit, then "+3 more", a menu of the rest, the way Mail
+    /// and GitHub fold a long list of people or labels.
     private func attributionLinks(ink: Color) -> some View {
-        WrappingRow(spacing: 12, lineSpacing: 5) {
+        let extras = card.item.extras
+        let font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+        // The row's room: the text column less the Copy icon and the gap before it.
+        let rowWidth = Self.size.width - 2 * Self.padding - 12 - Self.copyIconWidth
+        let fold = LinkFold.fold(handle: card.item.handle, labels: extras.map(\.label),
+                                 font: font, moreFont: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+                                 spacing: 12, width: rowWidth)
+        return WrappingRow(spacing: 12, lineSpacing: 5) {
             Text("@\(card.item.handle)")
-            ForEach(Array(card.item.extras.enumerated()), id: \.offset) { _, extra in
-                Button { model.open(extra.url) } label: { Text("\(extra.label) ↗").underline() }
-                    .buttonStyle(.plain)
+            ForEach(Array(extras.prefix(fold.shown).enumerated()), id: \.offset) { index, extra in
+                let room = index == 0 ? fold.firstLinkWidth ?? rowWidth : rowWidth
+                Button { model.open(extra.url) } label: {
+                    if LinkFold.width(of: LinkFold.label(extra.label), font) <= room {
+                        Text(LinkFold.label(extra.label)).underline()
+                    } else {
+                        // Too long for its room: one line, cut short, keeping its ↗.
+                        HStack(spacing: 0) {
+                            Text(extra.label).underline().lineLimit(1).truncationMode(.tail)
+                            Text(" ↗").underline().fixedSize().layoutPriority(1)
+                        }
+                        .frame(maxWidth: room, alignment: .leading)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help(extra.label)
+            }
+            if fold.shown < extras.count {
+                let rest = Array(extras.dropFirst(fold.shown))
+                Button { LinksMenu.show(rest, model: model) } label: {
+                    Text(LinkFold.more(rest.count)).fontWeight(.semibold)
+                }
+                .buttonStyle(.plain)
+                .help("The other links")
             }
         }
         .font(Theme.body(11.5, .medium))
@@ -1959,4 +2154,54 @@ extension View {
                 }
         )
     }
+}
+
+
+extension StoryType.Weight {
+    var font: Font.Weight {
+        switch self {
+        case .medium: .medium
+        case .semibold: .semibold
+        }
+    }
+}
+
+/// "+3 more": the links that didn't fit on a card's row, as a menu at the
+/// pointer. A menu pops up over the non-activating panel without taking focus
+/// from the app in front.
+@MainActor
+enum LinksMenu {
+    static func show(_ links: [Feed.Link], model: NotchModel) {
+        let menu = NSMenu()
+        Target.shared.model = model
+        for link in links {
+            let item = NSMenuItem(title: link.label, action: #selector(Target.open(_:)), keyEquivalent: "")
+            item.target = Target.shared
+            item.representedObject = link.url
+            item.image = NSImage(systemSymbolName: "arrow.up.right", accessibilityDescription: nil)
+            menu.addItem(item)
+        }
+        DebugHooks.log("linksMenu open count=\(links.count)")
+        // Under the click that opened it (the pointer, unless the click was posted).
+        if let event = NSApp.currentEvent, let view = event.window?.contentView {
+            menu.popUp(positioning: nil, at: view.convert(event.locationInWindow, from: nil), in: view)
+        } else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+
+    @MainActor final class Target: NSObject {
+        static let shared = Target()
+        weak var model: NotchModel?
+        @objc func open(_ sender: NSMenuItem) {
+            if let url = sender.representedObject as? URL { model?.open(url) }
+        }
+    }
+}
+
+/// Whether the story on a card had to give way to fit (set smaller, cut, or a
+/// hook over 5 lines): then the card hides its big number.
+private struct CrowdedKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }

@@ -514,7 +514,7 @@ final class NotchController {
     /// to today. These are the blog's keys.
     /// A swipe or the scroll wheel pages the cards too, one card per swipe, and
     /// a sideways swipe changes the day, in Cards and List.
-    /// While a prompt's sheet is open, Esc closes the sheet rather than the day,
+    /// While a card's sheet (a whole prompt or story) is open, Esc closes the sheet rather than the day,
     /// and scrolling stays in the sheet. The arrow keys still move on, closing it.
     /// In List, ⌘+ and ⌘− make the text a size bigger or smaller (`TextSize`),
     /// as in Mail, Messages and News, with a tip at either end. Cards keep one size for everyone.
@@ -551,8 +551,8 @@ final class NotchController {
             }
             switch event.keyCode {
             case 49: model.toggleListening() // Space: play/pause while reading aloud
-            case 53: // Esc: a prompt's sheet first, then the day
-                if model.isPromptSheetOpen { model.closePromptSheet() } else { model.collapse() }
+            case 53: // Esc: a card's sheet first, then the day
+                if model.isSheetOpen { model.closeSheet() } else { model.collapse() }
             case 123: model.showOlderDay() // ←
             case 124: model.showNewerDay() // →
             case 126: if model.viewMode == .cards { moveCard(model.cardArrowKeys.move(for: .up)) } // ↑
@@ -576,7 +576,7 @@ final class NotchController {
             }
             return event
         }
-        if model.isPromptSheetOpen {
+        if model.isSheetOpen {
             // The sheet keeps its scrolling to itself, like CSS
             // `overscroll-behavior: contain`: reaching its end never pages the
             // card away from under the reader. × or Esc closes it first.

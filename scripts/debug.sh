@@ -10,6 +10,7 @@
 #   scripts/debug.sh swipe:up|swipe:down|swipe:left|swipe:right|swipe:flick|wheel:up|wheel:down
 #   scripts/debug.sh menu|menu:<item>|about|bug-url   (menu:<item> opens that item's submenu too)
 #   scripts/debug.sh menu@<x>,<y>[:<item>]   (right-clicks that point, from the panel's top-left: a story's own menu)
+#   scripts/debug.sh menu-click@<x>,<y>[:<item>]   (left-clicks that point, for a menu a button opens such as "+3 more"; :<item> chooses that item with ↓ and Return)
 #   scripts/debug.sh listen|listen-toggle|listen-next|listen-prev|listen-stop   (Listen: read the day aloud)
 #   scripts/debug.sh feed:<path>   (show a feed file as if just fetched; inside the app's container)
 #   scripts/debug.sh check-updates|windows|quit

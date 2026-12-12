@@ -49,10 +49,11 @@ public struct NotchState: Equatable, Sendable {
     public private(set) var feed: Feed?
     public private(set) var dayIndex: Int = 0
     public private(set) var cardIndex: Int = 0
-    /// A long prompt's whole text, open in a sheet over its card. It belongs to
-    /// that card: moving to another card or day, a new feed, or putting the day
+    /// A sheet over the card in front: "Show full prompt" (a long prompt's
+    /// whole text) or "Show full story" (a story too long for its card, with
+    /// every link). It belongs to that card: moving to another card or day, a new feed, or putting the day
     /// away closes it.
-    public private(set) var isPromptSheetOpen = false
+    public private(set) var isSheetOpen = false
     /// Which way the last card move went: 1 to the next card, -1 back. The next
     /// card comes up from below and the previous one back down from above.
     public private(set) var cardStep: Int = 1
@@ -97,7 +98,7 @@ public struct NotchState: Equatable, Sendable {
             cardIndex = 0
             cardStep = 1
         }
-        if new != feed { isPromptSheetOpen = false }
+        if new != feed { isSheetOpen = false }
         feed = new
         clampSelection()
         if phase == .empty { phase = .hidden }
@@ -232,7 +233,7 @@ public struct NotchState: Equatable, Sendable {
         guard cards.indices.contains(next) else { return false }
         cardStep = step
         cardIndex = next
-        isPromptSheetOpen = false
+        isSheetOpen = false
         return true
     }
 
@@ -242,18 +243,18 @@ public struct NotchState: Equatable, Sendable {
         guard cards.indices.contains(index), index != cardIndex else { return }
         cardStep = index > cardIndex ? 1 : -1
         cardIndex = index
-        isPromptSheetOpen = false
+        isSheetOpen = false
     }
 
-    /// "Show full prompt": only on the expanded day, over a prompt's card.
-    public mutating func openPromptSheet() {
-        guard phase == .expanded, cards.indices.contains(cardIndex), cards[cardIndex].item.isPrompt else { return }
-        isPromptSheetOpen = true
+    /// "Show full prompt" or "Show full story": only on the expanded day.
+    public mutating func openSheet() {
+        guard phase == .expanded, cards.indices.contains(cardIndex) else { return }
+        isSheetOpen = true
     }
 
     /// The sheet's ×, or Esc.
-    public mutating func closePromptSheet() {
-        isPromptSheetOpen = false
+    public mutating func closeSheet() {
+        isSheetOpen = false
     }
 
     /// "‹ Sat": the day before, in the notch, or on the blog past the oldest one here.
@@ -285,14 +286,14 @@ public struct NotchState: Equatable, Sendable {
         dayIndex = index
         cardStep = 1
         cardIndex = 0
-        isPromptSheetOpen = false
+        isSheetOpen = false
         clampSelection()
     }
 
     // MARK: Snapshots
 
     /// A state frozen in one mode, for rendering snapshots.
-    public static func preview(feed: Feed, mode: NotchMode, cardIndex: Int = 0, dayIndex: Int = 0, unread: Bool, promptSheetOpen: Bool = false) -> NotchState {
+    public static func preview(feed: Feed, mode: NotchMode, cardIndex: Int = 0, dayIndex: Int = 0, unread: Bool, sheetOpen: Bool = false) -> NotchState {
         let seen = unread ? nil : feed.latest.date
         var state = NotchState(lastSeenDate: seen, lastPeekedDate: seen)
         state.feed = feed
@@ -305,7 +306,7 @@ public struct NotchState: Equatable, Sendable {
         case .peek: state.phase = .peeking(awaitingPointerLeave: false)
         case .expanded: state.phase = .expanded
         }
-        if promptSheetOpen { state.openPromptSheet() }
+        if sheetOpen { state.openSheet() }
         return state
     }
 
@@ -342,7 +343,7 @@ public struct NotchState: Equatable, Sendable {
         let isPeeking: Bool
         if case .peeking = next { isPeeking = true } else { isPeeking = false }
         phase = next
-        if next != .expanded { isPromptSheetOpen = false }
+        if next != .expanded { isSheetOpen = false }
         return wasPeeking && !isPeeking ? [.cancelPeekTimer] : []
     }
 }
