@@ -53,6 +53,7 @@ open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR="$HOME/Librar
 scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, menubar, notch, capture, refresh
 scripts/debug.sh clock:2026-12-01T07:30:00+05:30   # pretend it's this time and re-evaluate the 9:00 AM release gate
 scripts/debug.sh key:up   # real key presses (key:down, key:left, key:right, key:t, key:esc, and key:cmd-plus and key:cmd-minus for List's text size)
+scripts/debug.sh key-hold:up   # a held key: one press, then 12 repeats at 30 a second, captured halfway (key-hold:up,40 for more)
 scripts/debug.sh swap-arrows   # the menu's "Natural arrow keys" toggle, which swaps what ↑ and ↓ do in Cards
 scripts/debug.sh text:small   # the menu's List Text Size (also text:medium, text:large)
 scripts/debug.sh click:215,190   # a real click, in points from the panel's top-left

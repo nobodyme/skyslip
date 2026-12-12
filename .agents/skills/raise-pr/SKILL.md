@@ -1,0 +1,32 @@
+---
+name: raise-pr
+description: Checklist for opening, updating and finishing a SkySlip pull request. Use before you commit for a PR, run `gh pr create` or `gh pr edit`, push to a PR branch, or clean up after a PR merges.
+---
+
+# Raising a PR
+
+## Before opening it
+
+- `swift test` passes and `scripts/bundle.sh` builds and signs the app.
+- For anything visible, render every state with `.build/debug/Daily --snapshot <dir>` and look at the PNGs. For behaviour, follow the `verify-behaviour` skill.
+
+## The PR
+
+- Open it against `dev`: `gh pr create --base dev`. Never against `main`, unless I ask.
+- When it changes what the app looks like, include before and after screenshots (render both with `--snapshot`).
+- Put `[minor]` or `[major]` in the title for a bigger version bump; the release reads every commit since the last tag.
+- Never push to a branch whose PR is merged or closed; commits pushed there never reach `dev`. The hook in `.claude/hooks/` blocks it. Branch from the latest `dev`, cherry-pick, and open a new PR.
+
+## What's New
+
+When the PR adds something people will notice and can try, add its line under `## Next` in `WHATS_NEW.md` (how: `DEVELOPMENT.md#whats-new`), and suggest an SF Symbol for it.
+
+- The notes are user-facing only: say what changed for them and what to try.
+- Speed and battery gains go in, written as what people feel.
+- Never docs, README, CI, refactors, polish or small fixes people may not notice.
+- One line per feature: a follow-up PR edits the line rather than adding another.
+
+## After it merges
+
+- Check `gh pr view` before deleting a branch or worktree; `git branch --merged` can be wrong.
+- Quit the app copies you started (`pkill -x Daily`), and remove the worktree once `gh pr view` says merged.
