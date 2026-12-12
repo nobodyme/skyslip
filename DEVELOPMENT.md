@@ -81,7 +81,7 @@ In debug builds, you can also point the app at another feed (while it's quit) wi
 
 ## What's new
 
-[WHATS_NEW.md](WHATS_NEW.md) is the notes people read in the app and at the top of each GitHub release. A PR that changes something people will notice adds its line under `## Next`:
+[WHATS_NEW.md](WHATS_NEW.md) is the notes people read in the app and at the top of each GitHub release. They're for the people using the app: what changed for them and what to try. A PR that adds something people will notice and can try, or changes how something they use works, adds its line under `## Next`:
 
 ```md
 ## Next
@@ -90,7 +90,7 @@ In debug builds, you can also point the app at another feed (while it's quit) wi
 ```
 
 - **One line per feature, not per PR.** A bold title of a few words, then one sentence saying what it does and the key or gesture to use. Three PRs polishing one feature make one line. The first line of a version is its biggest change.
-- **Skip what nobody would notice:** refactors, CI, docs, small fixes. A version with no lines doesn't appear in the app.
+- **Leave out everything else:** the README and docs, CI, releases, refactors, performance and energy, styling polish, and fixes most people never hit. If someone might not notice it, it doesn't go in. A version with no lines doesn't appear in the app.
 - **The icon** is an [SF Symbol](https://developer.apple.com/sf-symbols/) name in the comment, which GitHub doesn't show. Without one the line gets `sparkles`.
 - **Only that shape:** headings `## Next` or `## X.Y.Z`, newest first, and `- **Title.** text` lines under them, with `` `code` `` and **bold** inside the text. `swift test` reads the real file and fails on anything else, on a symbol macOS 14 doesn't have, or on a title over 40 or a line over 140 characters.
 

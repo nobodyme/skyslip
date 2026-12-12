@@ -413,6 +413,7 @@ final class NotchController {
                 if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
                     MainActor.assumeIsolated {
                         guard let self, self.model.mode == .expanded else { return }
+                        DebugHooks.log("click in another app collapses")
                         self.model.collapse()
                     }
                 }) { outsideClickMonitors.append(monitor) }
@@ -424,6 +425,7 @@ final class NotchController {
                               !self.statusItem.owns(window),
                               window.level.rawValue < NSWindow.Level.popUpMenu.rawValue
                         else { return }
+                        DebugHooks.log("click on our \(type(of: window)) collapses")
                         self.model.collapse()
                     }
                     return event
