@@ -9,8 +9,12 @@ final class TextSizeTests: XCTestCase {
         return Preferences(defaults: defaults)
     }
 
-    func testLargeIsTheDefaultAndChangesNothing() {
-        XCTAssertEqual(preferences().textSize, .large)
+    func testMediumIsTheDefault() {
+        XCTAssertEqual(TextSize.default, .medium)
+        XCTAssertEqual(preferences().textSize, .medium)
+    }
+
+    func testLargeChangesNothing() {
         for size: Double in [10, 11.5, 12, 14, 16, 18.5, 21, 30] {
             XCTAssertEqual(TextSize.large.points(size), size)
             XCTAssertEqual(TextSize.large.spacing(size), size)
@@ -72,5 +76,17 @@ final class TextSizeTests: XCTestCase {
         XCTAssertEqual(TextSize.menuOrder.map(\.title), ["Large", "Medium", "Small"])
         XCTAssertEqual(TextSize.menuTitle, "List Text Size")
         XCTAssertEqual(Set(TextSize.menuOrder), Set(TextSize.allCases))
+    }
+
+    func testStepsPastEitherEndRunIntoALimit() {
+        XCTAssertEqual(TextSize.small.limit(stepping: -1), .smallest)
+        XCTAssertEqual(TextSize.large.limit(stepping: 1), .largest)
+        XCTAssertNil(TextSize.small.limit(stepping: 1))
+        XCTAssertNil(TextSize.large.limit(stepping: -1))
+        XCTAssertNil(TextSize.medium.limit(stepping: 1))
+        XCTAssertNil(TextSize.medium.limit(stepping: -1))
+        // Each tip names the key that goes back the other way
+        XCTAssertTrue(TextSize.Limit.smallest.hint.hasPrefix("⌘+"))
+        XCTAssertTrue(TextSize.Limit.largest.hint.hasPrefix("⌘−"))
     }
 }

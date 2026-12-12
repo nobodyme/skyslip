@@ -43,6 +43,8 @@ struct NotchRootView: View {
                 .transition(.opacity.animation(.easeOut(duration: 0.15)))
         }
         .frame(width: size.width, height: size.height, alignment: .top)
+        // Over the foot of the panel, as the List's own foot runs past it
+        .overlay(alignment: .bottom) { TextSizeLimitLayer(model: model) }
         .clipShape(shape)
     }
 
@@ -58,6 +60,8 @@ struct NotchRootView: View {
                     .transition(.opacity.animation(.easeOut(duration: 0.15)))
             }
             .frame(width: size.width, height: size.height, alignment: .top)
+            // Over the foot of the panel, as the List's own foot runs past it
+            .overlay(alignment: .bottom) { TextSizeLimitLayer(model: model) }
             .clipShape(shape)
             .overlay(shape.stroke(Theme.border, lineWidth: 1))
         }
@@ -283,6 +287,45 @@ struct ExpandedView: View {
         .id(day.date)
         .transition(.opacity)
         .animation(.easeOut(duration: 0.18), value: day.date)
+    }
+}
+
+/// Where `TextSizeLimitTip` comes and goes: in List, while it's open.
+struct TextSizeLimitLayer: View {
+    @ObservedObject var model: NotchModel
+
+    var body: some View {
+        ZStack {
+            if model.mode == .expanded, model.viewMode == .list, let limit = model.textSizeLimit {
+                TextSizeLimitTip(limit: limit)
+                    .padding(.bottom, 18)
+                    .transition(.opacity.combined(with: .offset(y: 6)))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: model.textSizeLimit)
+    }
+}
+
+/// For a moment after ⌘+ or ⌘− at the biggest or smallest List text: a quiet
+/// capsule over the foot of the List that says so, and which key goes back.
+/// It's drawn like the List | Cards switch, and lets the pointer through.
+struct TextSizeLimitTip: View {
+    let limit: TextSize.Limit
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(limit.message).foregroundStyle(Theme.headline)
+            Text("·").foregroundStyle(Theme.muted)
+            Text(limit.hint).foregroundStyle(Theme.muted)
+        }
+        .font(Theme.body(12, .medium))
+        .padding(.horizontal, 14)
+        .frame(height: 30)
+        .background(Capsule().fill(Theme.segmentBackground))
+        .overlay(Capsule().stroke(Theme.border))
+        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -783,7 +826,7 @@ struct ItemRow: View {
         .padding(.leading, Self.panelInset)
         .padding(.trailing, 1)
         .frame(height: 32)
-        .overlay(alignment: .bottom) {
+        .overlay(alignment: .top) {
             Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
         }
     }

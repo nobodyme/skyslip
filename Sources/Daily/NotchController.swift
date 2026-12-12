@@ -498,7 +498,7 @@ final class NotchController {
     /// While a prompt's sheet is open, Esc closes the sheet rather than the day,
     /// and scrolling stays in the sheet. The arrow keys still move on, closing it.
     /// In List, ⌘+ and ⌘− make the text a size bigger or smaller (`TextSize`),
-    /// as in Mail, Messages and News. Cards keep one size for everyone.
+    /// as in Mail, Messages and News, with a tip at either end. Cards keep one size for everyone.
     /// Other keys do nothing, quietly: nothing in the panel takes typing, so
     /// passing them on would only make macOS beep. Other ⌘ shortcuts still go through.
     private func handle(_ event: NSEvent) -> NSEvent? {
@@ -513,8 +513,8 @@ final class NotchController {
                 if isC, event.modifierFlags.intersection([.shift, .option, .control]).isEmpty, model.copyForKeyboard() { return nil }
                 guard model.viewMode == .list,
                       let step = TextSize.shortcutStep(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers) else { return event }
-                // At the biggest or smallest size, it stays there, quietly.
-                if let next = step > 0 ? model.textSize.bigger : model.textSize.smaller { model.textSize = next }
+                // At the biggest or smallest size, it stays there and says so.
+                model.stepTextSize(step)
                 return nil
             }
             if !event.modifierFlags.intersection([.control, .option]).isEmpty { return nil }
