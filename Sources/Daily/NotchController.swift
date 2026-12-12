@@ -103,6 +103,11 @@ final class NotchController {
     /// Meanwhile `apply` leaves the panel's alpha to the fade.
     private var placementFading = false
     private var menuObservers: [NSObjectProtocol] = []
+    /// One of the app's menus is open. Its pointer-move monitors are taken
+    /// down meanwhile: while a global mouse-moved monitor is installed, macOS
+    /// starves the background mouse-moved events copied to a non-front app's
+    /// menu, so the highlight freezes and skips items during a sweep.
+    private var menuIsOpen = false
     /// Counts the placement fades, so a fade's end that's been overtaken does nothing.
     private var placementFadeGeneration = 0
 
@@ -116,8 +121,22 @@ final class NotchController {
         // Menus post these on the main thread; a nil queue runs them there and
         // then, before the menu draws.
         menuObservers = [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)].map { name, began in
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak model] _ in
-                MainActor.assumeIsolated { model?.menuTracking(began: began) }
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self, weak model] _ in
+                MainActor.assumeIsolated {
+                    model?.menuTracking(began: began)
+                    guard let self else { return }
+                    self.menuIsOpen = began
+                    self.updateMonitors(for: self.model.state.phase)
+                    // Catch up after the menu item's action (if any) runs, in case
+                    // the pointer moved off the pill/peek or beside Cards while
+                    // monitors were off.
+                    if !began {
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, !self.menuIsOpen, !self.placementFading else { return }
+                            self.mouseMoved()
+                        }
+                    }
+                }
             }
         }
         // No mouse-moved events come during a drag: the drag says where it is.
@@ -676,7 +695,7 @@ final class NotchController {
                 needsPointer = false
             }
         }
-        if needsPointer {
+        if needsPointer && !menuIsOpen {
             if mouseMoveMonitors.isEmpty {
                 if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
                     MainActor.assumeIsolated { self?.mouseMoved() }
