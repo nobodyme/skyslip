@@ -80,6 +80,20 @@ jobs:
           echo "released=false" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: What's new
+        if: steps.version.outputs.released == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        # The release PR stamps "## Next" with the version (scripts/whats-new.sh
+        # stamp, checked by CI). If it didn't, stamp this checkout, so the app
+        # and the notes still show the lines under this version.
+        run: |
+          if ! scripts/whats-new.sh check 2>/dev/null; then
+            echo "::warning file=WHATS_NEW.md::## Next wasn't stamped before this release: stamped as $VERSION for this build only. Run scripts/whats-new.sh stamp $VERSION on dev and commit it."
+            scripts/whats-new.sh stamp "$VERSION"
+          fi
+          scripts/whats-new.sh notes "$VERSION"
+
       - name: Toolchain
         if: steps.version.outputs.released == 'false'
         run: |
@@ -185,6 +199,8 @@ jobs:
           # What `curl … | sh` runs. It downloads this zip and checks it against
           # the zip's SHA-256, so it's written once the zip is final.
           scripts/install-script.sh "dist/$NAME-$VERSION.zip" "$VERSION" > dist/install.sh
+          # What the app's What's New shows for this version, for the top of the notes.
+          WHATS_NEW="$(scripts/whats-new.sh notes "$VERSION")"
 
           # After stapling, which changes the disk image. Run inside dist so each
           # checksum file names its file without a path and `shasum -c` works
@@ -197,8 +213,12 @@ jobs:
 
           # The top of the release notes; GitHub's generated notes follow it.
           # The backticks are escaped: this heredoc expands $variables.
+          : > notes.md
+          if [ -n "$WHATS_NEW" ]; then
+            printf "## What's new\n\n%s\n\n" "$WHATS_NEW" >> notes.md
+          fi
           if [ "$SIGNING_ALL_SET" = "true" ]; then
-            cat > notes.md <<NOTES
+            cat >> notes.md <<NOTES
           ## Install
 
           Download **$NAME-$VERSION.dmg** below, open it and drag **$NAME** onto **Applications**. Needs macOS 14 or later, on Apple silicon or Intel. The zip holds the same app, if you'd rather unzip it yourself.
@@ -212,7 +232,7 @@ jobs:
           \`\`\`
           NOTES
           else
-            cat > notes.md <<NOTES
+            cat >> notes.md <<NOTES
           ## Install
 
           In Terminal, run:

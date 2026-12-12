@@ -13,6 +13,8 @@
 #   scripts/debug.sh listen|listen-toggle|listen-next|listen-prev|listen-stop   (Listen: read the day aloud)
 #   scripts/debug.sh feed:<path>   (show a feed file as if just fetched; inside the app's container)
 #   scripts/debug.sh check-updates|windows|quit
+#   scripts/debug.sh whats-new   (the menu's What's New in …)
+#   scripts/debug.sh whats-new-seen:<version>|whats-new-seen:none   (pretend this Mac last read that version's notes)
 set -eu
 swift - "$1" <<'SWIFT'
 import Foundation

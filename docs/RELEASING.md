@@ -7,18 +7,28 @@ Every merge to `main` publishes a new [GitHub Release](https://github.com/nobody
 `.github/workflows/release.yml` runs on each push to `main`:
 
 1. Runs the tests (`swift test`). A failing test stops the release.
-2. Works out the next version (`scripts/next-version.sh`).
+2. Works out the next version (`scripts/next-version.sh`), and checks `WHATS_NEW.md` has its notes under that version (see below).
 3. Builds the universal app (`scripts/bundle.sh`) with that version stamped into its `Info.plist`. The build number (`CFBundleVersion`) is the workflow's run number.
 4. Signs and notarizes it, if the signing secrets are set (see below).
 5. Packs it two ways: a disk image (`scripts/dmg.sh`) that people open and drag onto the Applications link inside, and a zip. The disk image is mounted and the app inside checked before it ships. With the signing secrets set, the disk image is signed and notarized too.
 6. Writes `install.sh`, the Terminal install (`scripts/install-script.sh`, see below), and signs the zip for updates and writes `appcast.xml` (`scripts/appcast.sh`), if the updates key is set (see below).
-7. Creates the tag `vX.Y.Z` and a release with `SkySlip-X.Y.Z.dmg`, `SkySlip-X.Y.Z.zip`, a `.sha256` checksum for each, `install.sh` and `appcast.xml`.
+7. Creates the tag `vX.Y.Z` and a release with `SkySlip-X.Y.Z.dmg`, `SkySlip-X.Y.Z.zip`, a `.sha256` checksum for each, `install.sh` and `appcast.xml`. Its notes start with the version's lines from `WHATS_NEW.md`.
 
 A push that only changes Markdown files, `docs/`, `LICENSE*` or `.gitignore` does not release. To release `main` anyway, run the **Release** workflow by hand from the Actions tab.
 
 Releases run one at a time. If two merges land close together, the second waits for the first.
 
 Pull requests run `.github/workflows/ci.yml` instead: build, test, bundle and pack the disk image, with no release.
+
+## Before the release PR
+
+The app's *What's New* reads [WHATS_NEW.md](../WHATS_NEW.md), where PRs add their lines under `## Next`. Before opening the release PR from `dev` into `main`, give them their version and commit it to `dev`:
+
+```sh
+scripts/whats-new.sh stamp
+```
+
+It renames `## Next` to the version `scripts/next-version.sh` works out, so put any `[minor]` or `[major]` PR in `dev` first. CI fails a PR into `main` while `## Next` still has lines. If a release goes out unstamped anyway, it stamps its own build, so the app and the notes are still right, and warns: stamp `dev` with that version afterwards. More in [DEVELOPMENT.md](../DEVELOPMENT.md#whats-new).
 
 ## How the version is chosen
 

@@ -24,6 +24,14 @@ SIGN_UPDATE=.build/artifacts/sparkle/Sparkle/bin/sign_update
 # Prints: sparkle:edSignature="…" length="…"
 SIGNATURE="$(printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SIGN_UPDATE" --ed-key-file - "$ZIP")"
 
+# The version's lines from WHATS_NEW.md, which "Check for Updates…" shows
+# above its Install button. Versions without notes show the link alone.
+NOTES="$(scripts/whats-new.sh notes "$VERSION")"
+DESCRIPTION=""
+if [ -n "$NOTES" ]; then
+    DESCRIPTION="<description sparkle:format=\"markdown\"><![CDATA[$NOTES]]></description>"
+fi
+
 # Only the newest release is listed: the app only ever needs to know about that.
 cat <<XML
 <?xml version="1.0" encoding="utf-8"?>
@@ -37,6 +45,7 @@ cat <<XML
       <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>$MINIMUM_SYSTEM</sparkle:minimumSystemVersion>
       <sparkle:fullReleaseNotesLink>$REPOSITORY/releases/tag/v$VERSION</sparkle:fullReleaseNotesLink>
+      $DESCRIPTION
       <enclosure url="$REPOSITORY/releases/download/v$VERSION/$(basename "$ZIP")" $SIGNATURE type="application/octet-stream"/>
     </item>
   </channel>

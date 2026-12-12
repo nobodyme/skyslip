@@ -93,6 +93,13 @@ final class NotchModel: ObservableObject {
     /// is, dimmed, until the drag ends.
     @Published private(set) var draggedItem: Feed.Item?
     @Published var geometry: NotchGeometry = .preview
+    /// What's new, open over the day from the right-click menu. Only while the
+    /// panel is pulled down: anything that closes the panel closes it too.
+    @Published private(set) var whatsNew: WhatsNew.Sheet?
+    /// The notes the app ships with, read the first time they're needed, and
+    /// the version they're compared against. Swapped in snapshots and tests.
+    var notes: () -> WhatsNew? = { WhatsNewNotes.shipped }
+    var appVersion = Product.version
     /// Bumped to rebuild the views from scratch (see NotchController's occlusion handling).
     @Published var renderToken = 0
     /// Set once at launch; nil in snapshots.
@@ -254,6 +261,50 @@ final class NotchModel: ObservableObject {
     /// Re-evaluates the local 9:00 AM release gate and pops for a new day if due.
     func popIfDue() {
         reconcileRelease()
+    }
+
+    // MARK: What's new
+
+    /// What "What's New in …" would show now: the versions since the one last
+    /// read, or the latest. Nil when the app has no notes for its version.
+    var whatsNewSheet: WhatsNew.Sheet? {
+        notes()?.sheet(lastSeen: preferences.lastSeenWhatsNew, current: appVersion)
+    }
+
+    /// A Mac with nothing stored starts from the version it runs: a new install
+    /// has missed nothing. Called once at launch, by an installed copy only: a
+    /// build run from the repo (0.1.0, older than every release) would make the
+    /// next real update list every version since.
+    func startWhatsNewFromThisVersion(isInstalled: Bool) {
+        guard isInstalled, preferences.lastSeenWhatsNew == nil, Version(appVersion) != nil else { return }
+        preferences.lastSeenWhatsNew = appVersion
+    }
+
+    /// Counts the notes up to the running version read. Never moves back, so
+    /// opening them in an older copy doesn't bring back ones already read.
+    private func markWhatsNewRead() {
+        guard let running = Version(appVersion) else { return }
+        if let seen = preferences.lastSeenWhatsNew.flatMap(Version.init), seen >= running { return }
+        preferences.lastSeenWhatsNew = appVersion
+    }
+
+    /// "What's New in …": pulls the panel down if it isn't already (keeping the
+    /// day and card it's on if it is) with the notes over it, and counts them read.
+    func showWhatsNew() {
+        guard let sheet = whatsNewSheet else { return }
+        markWhatsNewRead()
+        closePromptSheet()
+        if mode != .expanded { expand() }
+        guard mode == .expanded else { return }
+        whatsNew = sheet
+        DebugHooks.log("whatsNew open \"\(sheet.heading)\" versions=\(sheet.releases.map(\.version).joined(separator: ",")) items=\(sheet.releases.reduce(0) { $0 + $1.items.count }) more=\(sheet.more)")
+    }
+
+    /// Got it, ×, or Esc: back to the day as it was.
+    func closeWhatsNew() {
+        guard whatsNew != nil else { return }
+        whatsNew = nil
+        DebugHooks.log("whatsNew closed")
     }
 
     // MARK: What people do
@@ -423,6 +474,8 @@ final class NotchModel: ObservableObject {
     /// Copy icon would. A prompt card's icon copies the prompt, so ⌘C does too.
     /// False when there's nothing to copy, so the key goes on.
     func copyForKeyboard() -> Bool {
+        // Nothing to copy from the notes, and the day under them is covered
+        guard whatsNew == nil else { return false }
         if viewMode == .cards {
             guard state.cards.indices.contains(state.cardIndex) else { return false }
             let card = state.cards[state.cardIndex]
@@ -651,6 +704,7 @@ final class NotchModel: ObservableObject {
     private func mutate(caller: String = #function, _ transition: (inout NotchState) -> [NotchState.Effect]) {
         let before = state.phase
         let effects = transition(&state)
+        if state.mode != .expanded, whatsNew != nil { closeWhatsNew() }
         if state.phase != before {
             DebugHooks.log("phase \(before) -> \(state.phase) (mode=\(state.mode)) from \(caller)")
         }
@@ -683,6 +737,12 @@ final class NotchModel: ObservableObject {
     }
 
     #if DEBUG
+    /// `scripts/debug.sh whats-new-seen:<version>`
+    func setLastSeenWhatsNew(_ version: String?) {
+        preferences.lastSeenWhatsNew = version
+        DebugHooks.log("lastSeenWhatsNew \(version ?? "none") -> \(whatsNewSheet.map { "\"\($0.heading)\"" } ?? "no notes")")
+    }
+
     // MARK: Snapshots
 
     /// A model frozen in one state, for rendering snapshots.
@@ -702,7 +762,8 @@ final class NotchModel: ObservableObject {
         textSize: TextSize = .default,
         textSizeLimit: TextSize.Limit? = nil,
         listening: Listening? = nil,
-        geometry: NotchGeometry = .preview
+        geometry: NotchGeometry = .preview,
+        whatsNew: WhatsNew.Sheet? = nil
     ) -> NotchModel {
         let defaults = UserDefaults(suiteName: "daily-preview")!
         defaults.removePersistentDomain(forName: "daily-preview")
@@ -726,6 +787,7 @@ final class NotchModel: ObservableObject {
         if let draggedCard, model.cards.indices.contains(draggedCard) {
             model.draggedItem = model.cards[draggedCard].item
         }
+        if let whatsNew { model.whatsNew = whatsNew }
         return model
     }
     #endif

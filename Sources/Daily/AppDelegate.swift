@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let client = FeedClient(url: preferences.feedURL, preferences: preferences, cacheDirectory: cache)
 
         model = NotchModel(preferences: preferences, client: client)
+        model.startWhatsNewFromThisVersion(isInstalled: LoginItem.isInstalled)
         model.didRefresh = { [weak self] in self?.scheduleNextCheck() }
         updates = Updates(isPanelBusy: { [weak model] in
             guard let model else { return false }

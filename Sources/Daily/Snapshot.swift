@@ -125,7 +125,29 @@ enum Snapshot {
             if baseName.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
                 model.toggleListPrompt(feed.days[long.at.day].cards[long.at.card].item.title)
             }
-            guard render(name, model: model, feed: feed, unread: unread, listEnd: listEnd, to: out) else { return 1 }
+            guard write(scene(model, unread: unread, count: feed.latest.count, listEnd: listEnd), name: name, to: out) else { return 1 }
+        }
+
+        // What's new from the right-click menu: one version (read up to
+        // 0.2.16, running 0.2.17), and every version since 0.2.0 with the
+        // newest unreleased notes as 0.2.18, at its top and scrolled to its end.
+        if let notes = WhatsNewNotes.shipped {
+            let one = notes.sheet(lastSeen: "0.2.16", current: "0.2.17")
+            let many = notes.sheet(lastSeen: "0.2.0", current: "0.2.18")
+            // name, view, sheet, scrolled to the end, placement
+            let sheets: [(String, ViewMode, WhatsNew.Sheet?, Bool, Placement)] = [
+                ("7a-whats-new-cards", .cards, one, false, .notch),
+                ("7b-whats-new-list", .list, one, false, .notch),
+                ("7c-whats-new-since-cards", .cards, many, false, .notch),
+                ("7d-whats-new-since-cards-end", .cards, many, true, .notch),
+                ("7e-whats-new-since-list", .list, many, false, .notch),
+                ("7f-whats-new-since-list-end", .list, many, true, .notch),
+                ("7g-whats-new-menubar", .cards, one, false, .menuBar),
+            ]
+            for (name, viewMode, sheet, end, placement) in sheets {
+                let model = NotchModel.preview(feed: feed, mode: .expanded, viewMode: viewMode, unread: false, placement: placement, whatsNew: sheet)
+                guard write(scene(model, unread: false, count: feed.latest.count, listEnd: end), name: name, to: out) else { return 1 }
+            }
         }
 
         // Dragging a story out: the one left behind in the notch, faded, and the
@@ -160,34 +182,34 @@ enum Snapshot {
         let noNotch = NotchGeometry(notchWidth: 0, notchHeight: 24)
         // name, mode, view, story (nil: the opening line), paused, placement, geometry
         let listening: [(String, NotchModel.Mode, ViewMode, Int?, Bool, Placement, NotchGeometry)] = [
-            ("7a-listen-pill", .hidden, .cards, darkInk, false, .notch, .preview),
-            ("7b-listen-pill-paused", .hidden, .cards, darkInk, true, .notch, .preview),
-            ("7c-listen-pill-no-notch", .hidden, .cards, 0, false, .notch, noNotch),
-            ("7d-listen-cards-opening", .expanded, .cards, nil, false, .notch, .preview),
-            ("7e-listen-cards-top-story", .expanded, .cards, 0, false, .notch, .preview),
-            ("7f-listen-cards-dark-ink", .expanded, .cards, darkInk, false, .notch, .preview),
-            ("7g-listen-cards-paused-last", .expanded, .cards, briefing.stories.count - 1, true, .notch, .preview),
-            ("7h-listen-list", .expanded, .list, 2, false, .notch, .preview),
-            ("7h2-listen-cards-prompt", .expanded, .cards, briefing.stories.firstIndex(where: \.isPrompt), false, .notch, .preview),
-            ("7i-listen-menubar-cards", .expanded, .cards, darkInk, false, .menuBar, .preview),
+            ("8a-listen-pill", .hidden, .cards, darkInk, false, .notch, .preview),
+            ("8b-listen-pill-paused", .hidden, .cards, darkInk, true, .notch, .preview),
+            ("8c-listen-pill-no-notch", .hidden, .cards, 0, false, .notch, noNotch),
+            ("8d-listen-cards-opening", .expanded, .cards, nil, false, .notch, .preview),
+            ("8e-listen-cards-top-story", .expanded, .cards, 0, false, .notch, .preview),
+            ("8f-listen-cards-dark-ink", .expanded, .cards, darkInk, false, .notch, .preview),
+            ("8g-listen-cards-paused-last", .expanded, .cards, briefing.stories.count - 1, true, .notch, .preview),
+            ("8h-listen-list", .expanded, .list, 2, false, .notch, .preview),
+            ("8h2-listen-cards-prompt", .expanded, .cards, briefing.stories.firstIndex(where: \.isPrompt), false, .notch, .preview),
+            ("8i-listen-menubar-cards", .expanded, .cards, darkInk, false, .menuBar, .preview),
         ]
         for (name, mode, viewMode, story, paused, placement, geometry) in listening {
             let card = story.map { briefing.stories[$0].card } ?? 0
             let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: card, unread: false, placement: placement,
                                            listening: Listening(briefing: briefing, story: story, isPaused: paused), geometry: geometry)
-            guard render(name, model: model, feed: feed, unread: false, listEnd: false, to: out) else { return 1 }
+            guard write(scene(model, unread: false, count: feed.latest.count, listEnd: false), name: name, to: out) else { return 1 }
         }
         return 0
     }
 
-    /// Draws the panel over a stand-in menu bar (and its icon, in Menu Bar mode) to `<name>.png`.
-    private static func render(_ name: String, model: NotchModel, feed: Feed, unread: Bool, listEnd: Bool, to out: URL) -> Bool {
-        let mode = model.mode
+    /// The panel in `model`'s state over a stand-in desktop and menu bar, with
+    /// the menu bar icon in Menu Bar mode.
+    private static func scene(_ model: NotchModel, unread: Bool, count: Int, listEnd: Bool) -> some View {
         let placement = model.placement
-        let size = NotchLayout.size(for: mode, model: model)
+        let size = NotchLayout.size(for: model.mode, model: model)
         let menuBarHeight: CGFloat = model.geometry.notchHeight
         let topGap: CGFloat = placement == .menuBar ? menuBarHeight + 6 : 0
-        let view = ZStack(alignment: .top) {
+        return ZStack(alignment: .top) {
             Color(hex: "#3E5F91")
             Color(hex: "#22344F").frame(height: menuBarHeight)
             if placement == .menuBar {
@@ -201,7 +223,7 @@ enum Snapshot {
                         }
                     }
                     if unread {
-                        Text("\(feed.latest.count)")
+                        Text("\(count)")
                             .font(.system(size: 12, weight: .semibold).monospacedDigit())
                             .foregroundStyle(.white.opacity(0.92))
                     }
@@ -217,8 +239,6 @@ enum Snapshot {
         .environment(\.colorScheme, .dark)
         .environment(\.isSnapshot, true)
         .environment(\.snapshotListEnd, listEnd)
-
-        return write(view, name: name, to: out)
     }
 
     private static func write(_ view: some View, name: String, to out: URL) -> Bool {

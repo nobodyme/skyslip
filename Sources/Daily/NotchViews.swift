@@ -117,6 +117,9 @@ struct NotchMenu: View {
         TextSizePicker(model: model)
         Divider()
         Button("About \(Product.name)") { model.showAbout() }
+        if model.whatsNewSheet != nil {
+            Button("What’s New in \(Product.name)…") { model.showWhatsNew() }
+        }
         if let updates = model.updates, updates.isRunning {
             UpdatesMenuItem(model: model, updates: updates)
         }
@@ -298,16 +301,22 @@ struct ExpandedView: View {
             DayNav(model: model, feed: feed)
                 .padding(.top, model.topInset + NotchLayout.Cards.navTop)
                 .padding(.bottom, NotchLayout.Cards.navBottom)
-            switch model.viewMode {
-            case .list:
-                DailyList(model: model, day: day)
-                if let listening = model.listening {
-                    PlayerBar(model: model, listening: listening)
-                        .padding(.horizontal, NotchLayout.Cards.inset)
-                        .padding(.top, 6)
-                        .padding(.bottom, NotchLayout.Cards.inset - 6)
+            ZStack(alignment: .top) {
+                switch model.viewMode {
+                case .list: DailyList(model: model, day: day)
+                case .cards: DailyCards(model: model, day: day)
                 }
-            case .cards: DailyCards(model: model, day: day)
+                if let sheet = model.whatsNew {
+                    WhatsNewLayer(model: model, sheet: sheet)
+                        .transition(.opacity.combined(with: .offset(y: 12)))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: model.whatsNew)
+            if model.viewMode == .list, let listening = model.listening {
+                PlayerBar(model: model, listening: listening)
+                    .padding(.horizontal, NotchLayout.Cards.inset)
+                    .padding(.top, 6)
+                    .padding(.bottom, NotchLayout.Cards.inset - 6)
             }
         }
         .id(day.date)
