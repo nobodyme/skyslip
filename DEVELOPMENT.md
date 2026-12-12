@@ -25,8 +25,9 @@ The diagram is [docs/how-it-works.svg](docs/how-it-works.svg), plain SVG you can
 Needs Xcode 16+ and macOS 14+.
 
 ```sh
-swift test                      # unit tests: feed decoding, paging through days, pop rules, ETag/304, colours
-scripts/bundle.sh               # build/SkySlip.app (universal, ad-hoc signed)
+git config core.hooksPath .githooks  # once per clone: blocks pushes to merged/closed PR branches
+swift test                           # unit tests: feed decoding, paging through days, pop rules, ETag/304, colours
+scripts/bundle.sh                    # build/SkySlip.app (universal, ad-hoc signed)
 open build/SkySlip.app
 ```
 
