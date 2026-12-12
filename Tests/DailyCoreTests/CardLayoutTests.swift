@@ -35,6 +35,16 @@ final class CardLayoutTests: XCTestCase {
         XCTAssertEqual(PromptType.of(String(repeating: "a", count: 301)), PromptType(size: 15, lineHeight: 1.52))
     }
 
+    func testALongPromptHeadlineStepsDownThenCutsThePrompt() {
+        XCTAssertEqual(PromptType.headlineSizes, [18.5, 17.5, 16.5, 15.5])
+        // A long prompt shows 7 lines, so it's cut shorter than that.
+        XCTAssertEqual(PromptType.cuts(lines: 12), [6, 5, 4, 3, 2])
+        XCTAssertEqual(PromptType.cuts(lines: 7), [6, 5, 4, 3, 2])
+        // A short one shows whole, so it's cut shorter than all of it.
+        XCTAssertEqual(PromptType.cuts(lines: 4), [3, 2])
+        XCTAssertEqual(PromptType.cuts(lines: 2), [])
+    }
+
     func testHighlightIsTheMarkBrightened() throws {
         let data = Data(##"{"heading":"Prompts of the day","shades":["#102625"],"ink":"#FFFFFF","accent":"#0F766E","items":[]}"##.utf8)
         let section = try JSONDecoder().decode(Feed.Section.self, from: data)

@@ -55,8 +55,8 @@ final class StoryTypeTests: XCTestCase {
     /// The row on a card: 380pt of text less the Copy icon and its gap.
     private let width = 345.0
 
-    private func shown(_ labels: [String]) -> Int {
-        LinkFold.shown(handle: "simonw", labels: labels, font: font, moreFont: font, spacing: 12, width: width)
+    private func shown(_ labels: [String], handle: String = "simonw") -> Int {
+        LinkFold.fold(handle: handle, labels: labels, font: font, moreFont: font, spacing: 12, width: width).shown
     }
 
     func testThreeLinksAllShow() {
@@ -73,13 +73,35 @@ final class StoryTypeTests: XCTestCase {
 
     func testFoldedLinksTakeTwoLinesWithRoomForMore() {
         // A 60pt handle, links 100pt wide, "+N more" 50pt: 3 items on a line of 345.
-        let fit = LinkFold.shown(handleWidth: 60, linkWidths: Array(repeating: 100, count: 8),
-                                 moreWidth: { _ in 50 }, spacing: 12, width: width)
+        let fit = LinkFold.fold(handleWidth: 60, linkWidths: Array(repeating: 100, count: 8),
+                                moreWidth: { _ in 50 }, spacing: 12, width: width).shown
         // Line 1: handle + 2 links (284); line 2: 2 links + "+4 more" (274).
         XCTAssertEqual(fit, 4)
-        XCTAssertEqual(LinkFold.shown(handleWidth: 60, linkWidths: Array(repeating: 100, count: 5),
-                                      moreWidth: { _ in 50 }, spacing: 12, width: width), 5,
+        XCTAssertEqual(LinkFold.fold(handleWidth: 60, linkWidths: Array(repeating: 100, count: 5),
+                                     moreWidth: { _ in 50 }, spacing: 12, width: width).shown, 5,
                        "5 links fit on 2 lines without \"+N more\"")
+    }
+
+    func testALinkWiderThanALineStillShowsCutShort() throws {
+        // A long handle, then a first link wider than the whole row, then 4 more.
+        let labels = ["Introducing persistent reasoning sessions for agents that run for a whole working day",
+                      "Docs", "Pricing", "Changelog", "Migration guide"]
+        let fold = LinkFold.fold(handle: "AnthropicDeveloperRelationsTeam", labels: labels,
+                                 font: font, moreFont: font, spacing: 12, width: width)
+        XCTAssertEqual(fold.shown, 1, "never no links at all")
+        let room = try XCTUnwrap(fold.firstLinkWidth)
+        let more = LinkFold.width(of: LinkFold.more(4), font)
+        XCTAssertEqual(room + 12 + more, width, accuracy: 0.001, "the cut-short link and \"+4 more\" share a line")
+
+        // On its own it shows on a line of its own, cut short to the row.
+        let alone = LinkFold.fold(handle: "AnthropicDeveloperRelationsTeam", labels: [labels[0]],
+                                  font: font, moreFont: font, spacing: 12, width: width)
+        XCTAssertEqual(alone, LinkFold.Fold(shown: 1))
+    }
+
+    func testNoLinksShowsNone() {
+        XCTAssertEqual(LinkFold.fold(handleWidth: 60, linkWidths: [], moreWidth: { _ in 50 }, spacing: 12, width: width),
+                       LinkFold.Fold(shown: 0))
     }
 
     func testLinesWrapWholeItems() {

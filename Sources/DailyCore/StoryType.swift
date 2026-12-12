@@ -115,31 +115,53 @@ public struct StorySheetType: Equatable, Sendable {
 
 /// A card's "@handle  link ↗  link ↗" row kept to `maxLines`: the links that
 /// fit, then "+N more" for the rest, wrapped as the row wraps (a link that
-/// doesn't fit on a line moves to the next one whole).
+/// doesn't fit on a line moves to the next one whole). A link wider than a
+/// whole line is cut short to one line with "…". There's always at least one
+/// link when the story has any.
 public enum LinkFold {
     public static let maxLines = 2
 
-    /// How many of the links to show, measured in `font` ("+N more" in
+    public struct Fold: Equatable, Sendable {
+        /// How many of the links to show; the rest go behind "+N more".
+        public let shown: Int
+        /// When even the first link won't fit, the width to cut it short to,
+        /// so "+N more" fits beside it.
+        public let firstLinkWidth: Double?
+
+        public init(shown: Int, firstLinkWidth: Double? = nil) {
+            self.shown = shown
+            self.firstLinkWidth = firstLinkWidth
+        }
+    }
+
+    /// The fold for these links, measured in `font` ("+N more" in
     /// `moreFont`), items `spacing` apart in a row `width` wide.
-    public static func shown(handle: String, labels: [String], font: CTFont, moreFont: CTFont,
-                             spacing: Double, width: Double) -> Int {
-        shown(handleWidth: measure("@\(handle)", font),
-              linkWidths: labels.map { measure("\($0) ↗", font) },
-              moreWidth: { measure("+\($0) more", moreFont) },
-              spacing: spacing, width: width)
+    public static func fold(handle: String, labels: [String], font: CTFont, moreFont: CTFont,
+                            spacing: Double, width: Double) -> Fold {
+        fold(handleWidth: self.width(of: "@\(handle)", font),
+             linkWidths: labels.map { self.width(of: label($0), font) },
+             moreWidth: { self.width(of: more($0), moreFont) },
+             spacing: spacing, width: width)
     }
 
     /// As above, with the items' widths given: the handle's, each link's, and
     /// "+N more"'s for `N` links left out. All the links if they fit;
-    /// otherwise the most that fit with "+N more" after them.
-    public static func shown(handleWidth: Double, linkWidths: [Double], moreWidth: (Int) -> Double,
-                             spacing: Double, width: Double) -> Int {
-        for k in stride(from: linkWidths.count, through: 0, by: -1) {
-            var widths = [handleWidth] + linkWidths.prefix(k)
-            if k < linkWidths.count { widths.append(moreWidth(linkWidths.count - k)) }
-            if lines(widths, spacing: spacing, width: width) <= maxLines { return k }
+    /// otherwise the most that fit with "+N more" after them; at the least,
+    /// the first link, cut short to leave room for "+N more".
+    public static func fold(handleWidth: Double, linkWidths: [Double], moreWidth: (Int) -> Double,
+                            spacing: Double, width: Double) -> Fold {
+        // An item wider than the row takes a line of its own, cut short.
+        let handle = min(handleWidth, width)
+        let links = linkWidths.map { min($0, width) }
+        for k in stride(from: links.count, through: 1, by: -1) {
+            var widths = [handle] + links.prefix(k)
+            if k < links.count { widths.append(moreWidth(links.count - k)) }
+            if lines(widths, spacing: spacing, width: width) <= maxLines { return Fold(shown: k) }
         }
-        return 0
+        guard !links.isEmpty else { return Fold(shown: 0) }
+        // Not even one link fits with "+N more": cut the first one short so
+        // "+N more" fits beside it, on the line after the handle.
+        return Fold(shown: 1, firstLinkWidth: max(0, width - spacing - moreWidth(links.count - 1)))
     }
 
     /// Lines items `widths` wide take, `spacing` apart, wrapped at `width`.
@@ -156,7 +178,14 @@ public enum LinkFold {
         return count
     }
 
-    private static func measure(_ text: String, _ font: CTFont) -> Double {
+    /// A link as the row shows it: "label ↗".
+    public static func label(_ label: String) -> String { "\(label) ↗" }
+
+    /// "+3 more"
+    public static func more(_ count: Int) -> String { "+\(count) more" }
+
+    /// The width of `text` set in `font`, rounded up.
+    public static func width(of text: String, _ font: CTFont) -> Double {
         let key = NSAttributedString.Key(kCTFontAttributeName as String)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [key: font]))
         return ceil(CTLineGetTypographicBounds(line, nil, nil, nil))
