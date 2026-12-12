@@ -16,6 +16,8 @@ import DailyCore
 ///   scripts/debug.sh drag:<x>,<y>,<dy>[,<ms>]   (press, move dy points down (negative is up) over ms, release)
 ///   scripts/debug.sh swipe:up | swipe:down | swipe:left | swipe:right | swipe:flick | wheel:up | wheel:down
 ///   scripts/debug.sh menu | menu:<item> | menu@<x>,<y>[:<item>] | menu-click@<x>,<y>[:<item>] | about | bug-url
+///   scripts/debug.sh listen | listen-toggle | listen-next | listen-prev | listen-stop
+///   scripts/debug.sh feed:<path>   (show this feed file as if just fetched; inside the container)
 ///
 /// `menu` right-clicks the middle of the panel, captures the menu that opens
 /// and closes it again. `menu:<item>` types the item's name, as a person can
@@ -85,6 +87,12 @@ final class DebugHooks {
             MainActor.assumeIsolated { self?.run(command) }
         }
 
+        model.$listening
+            .map { $0.map { "\($0.briefing.date) story=\($0.story.map(String.init) ?? "opening") paused=\($0.isPaused)" } ?? "none" }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { Self.log("listening \($0)") }
+            .store(in: &cancellables)
         Publishers.CombineLatest(model.$state, model.$viewMode)
             .map { state, view in (state.mode, view, state.dayIndex, state.cardIndex, state.isSheetOpen) }
             .removeDuplicates { $0 == $1 }
@@ -134,6 +142,12 @@ final class DebugHooks {
         case "menubar": model.setPlacement(.menuBar)
         case "notch": model.setPlacement(.notch)
         case "swap-arrows": model.cardArrowKeys = model.cardArrowKeys.swapped
+        case "listen": model.listen()
+        case "listen-toggle": model.toggleListening()
+        case "listen-next": model.listenNext()
+        case "listen-prev": model.listenPrevious()
+        case "listen-stop": model.stopListening()
+        case let path where path.hasPrefix("feed:"): loadFeed(String(path.dropFirst(5)))
         case let size where size.hasPrefix("text:"):
             if let value = TextSize(rawValue: String(size.dropFirst(5))) { model.textSize = value } else { Self.log("unknown text size \(size)") }
         case "capture": capture("manual")
@@ -178,6 +192,17 @@ final class DebugHooks {
         "w": (13, "w"), "s": (1, "s"), "j": (38, "j"), "k": (40, "k"), "t": (17, "t"), "esc": (53, "\u{1B}"),
         "cmd-plus": (24, "="), "cmd-minus": (27, "-"),
     ]
+
+    /// Shows the feed in this file as if it had just been fetched (for a new
+    /// day arriving). The file must be inside the app's container.
+    private func loadFeed(_ path: String) {
+        do {
+            model.show(try Feed.decode(Data(contentsOf: URL(fileURLWithPath: path))))
+            Self.log("feed loaded \(path), latest \(model.feed?.latest.date ?? "none")")
+        } catch {
+            Self.log("feed \(path) failed: \(error)")
+        }
+    }
 
     /// Pretends it's this time (ISO 8601, e.g. 2026-12-01T07:30:00+05:30) and
     /// re-evaluates the 9:00 AM release gate.

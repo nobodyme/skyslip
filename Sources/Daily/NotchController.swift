@@ -138,10 +138,11 @@ final class NotchController {
         // layout while the old value is still stored, which consumes SwiftUI's
         // pending redraw and leaves Cards -> List stuck until a second click.
         // `.receive(on: DispatchQueue.main)` runs after the new values are stored.
-        Publishers.CombineLatest3(model.$state, model.$viewMode, model.$waitingStatus.map { $0 != nil })
-            .map { [unowned model] state, viewMode, waiting -> CGSize? in
+        Publishers.CombineLatest4(model.$state, model.$viewMode, model.$waitingStatus.map { $0 != nil }, model.$listening.map { $0 != nil })
+            .map { [unowned model] state, viewMode, waiting, listening -> CGSize? in
                 guard state.mode == .expanded else { return nil }
-                return NotchLayout.size(for: .expanded, model: model, viewMode: viewMode, showsWaitingLine: state.dayIndex == 0 && waiting)
+                return NotchLayout.size(for: .expanded, model: model, viewMode: viewMode,
+                                        showsWaitingLine: state.dayIndex == 0 && waiting, showsPlayer: listening)
             }
             .removeDuplicates()
             .dropFirst()
@@ -150,6 +151,15 @@ final class NotchController {
                 guard let self, size != nil, self.model.mode == .expanded else { return }
                 self.fit(NotchLayout.size(for: .expanded, model: self.model)) { [weak self] in self?.model.mode == .expanded }
             }
+            .store(in: &cancellables)
+        // While a day is read aloud, its pill stays up when the notch is put away,
+        // and takes clicks there.
+        model.$listening
+            .map { $0 != nil }
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateMouseEvents() }
             .store(in: &cancellables)
         Publishers.CombineLatest(
             model.$state.map(\.dayIndex).removeDuplicates(),
@@ -336,12 +346,19 @@ final class NotchController {
         // rebuild the views at the final state. If it ran normally, nothing changes.
         scheduleRebuild(for: mode)
         // Hidden, it's only the notch: let clicks fall through to the menu bar.
-        panel.ignoresMouseEvents = mode == .hidden
+        updateMouseEvents(for: mode)
         if mode == .expanded {
             panel.makeKey()
         } else if panel.isKeyWindow {
             panel.resignKey()
         }
+    }
+
+    /// Hidden, the panel is only the notch, and clicks fall through to the menu
+    /// bar, unless a day is being read aloud: then it's the pill, with its button.
+    private func updateMouseEvents(for mode: NotchModel.Mode? = nil) {
+        guard model.placement == .notch else { return }
+        panel.ignoresMouseEvents = (mode ?? model.mode) == .hidden && model.listening == nil
     }
 
     /// Runs in `.common` RunLoop modes so collapsing still finishes cleanly even
@@ -574,6 +591,7 @@ final class NotchController {
             transaction.disablesAnimations = event.isARepeat
             withTransaction(transaction) {
                 switch event.keyCode {
+                case 49: if !event.isARepeat { model.toggleListening() } // Space: play/pause while reading aloud, once however long it is held
                 case 53: // Esc: a card's sheet first, then the day
                     if model.isSheetOpen { model.closeSheet() } else { model.collapse() }
                 case 123: model.showOlderDay() // ←
@@ -668,27 +686,29 @@ enum NotchLayout {
         static let keyHintHeight: CGFloat = 18
     }
 
-    static func expandedSize(viewMode: ViewMode, topInset: CGFloat, placement: Placement = .notch, showsWaitingLine: Bool) -> CGSize {
+    static func expandedSize(viewMode: ViewMode, topInset: CGFloat, placement: Placement = .notch, showsWaitingLine: Bool, showsPlayer: Bool = false) -> CGSize {
         switch viewMode {
         case .list:
             return placement == .menuBar ? menuBarListSize : listSize
         case .cards:
             let waiting = showsWaitingLine ? Cards.waitingLineHeight + Cards.spacing : 0
+            // While a day is read aloud, the player takes the key hints' place.
+            let bottom = showsPlayer ? PlayerBar.height : Cards.keyHintHeight
             let height = topInset + Cards.navTop + Cards.navHeight + Cards.navBottom
-                + waiting + Poster.size.height + Cards.spacing + Cards.keyHintHeight + Cards.inset
+                + waiting + Poster.size.height + Cards.spacing + bottom + Cards.inset
             return CGSize(width: Poster.size.width + 2 * Cards.inset, height: height)
         }
     }
 
     @MainActor
     static func size(for mode: NotchModel.Mode, model: NotchModel) -> CGSize {
-        size(for: mode, model: model, viewMode: model.viewMode, showsWaitingLine: model.showsWaitingLine)
+        size(for: mode, model: model, viewMode: model.viewMode, showsWaitingLine: model.showsWaitingLine, showsPlayer: model.listening != nil)
     }
 
     /// The size for `mode`, with the view and waiting line given: the controller
     /// passes the values being published, which the model doesn't hold yet.
     @MainActor
-    static func size(for mode: NotchModel.Mode, model: NotchModel, viewMode: ViewMode, showsWaitingLine: Bool) -> CGSize {
+    static func size(for mode: NotchModel.Mode, model: NotchModel, viewMode: ViewMode, showsWaitingLine: Bool, showsPlayer: Bool) -> CGSize {
         let geometry = model.geometry
         switch mode {
         case .hidden, .pill:
@@ -700,7 +720,8 @@ enum NotchLayout {
             // As tall as the top story needs, up to 4 lines (a longer one ends in "…").
             return CGSize(width: peekWidth, height: model.peekHeight)
         case .expanded:
-            return expandedSize(viewMode: viewMode, topInset: model.topInset, placement: model.placement, showsWaitingLine: showsWaitingLine)
+            return expandedSize(viewMode: viewMode, topInset: model.topInset, placement: model.placement,
+                                showsWaitingLine: showsWaitingLine, showsPlayer: showsPlayer)
         }
     }
 
