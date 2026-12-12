@@ -6,6 +6,11 @@ How to write a note, and how a release stamps `## Next` with its version, is in 
 
 ## Next
 
+## 0.2.19
+
+- **Smoother List and Cards.** Switching from Cards to List glides open, without the notch jumping sideways. <!-- icon: square.stack -->
+- **Snappier menus.** The right-click and menu bar menus follow the pointer without lagging behind. <!-- icon: contextualmenu.and.cursorarrow -->
+
 ## 0.2.18
 
 - **What's New in SkySlip.** Right-click the notch and choose What's New in SkySlip… to see what changed since you last looked. <!-- icon: sparkles -->
