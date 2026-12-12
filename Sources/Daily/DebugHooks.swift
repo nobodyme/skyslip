@@ -164,6 +164,7 @@ final class DebugHooks {
         case "quit": NSApp.terminate(nil)
         case "bug-url": Self.log("bug-url \(AboutAndFeedback.bugReportURL(hasNotch: model.geometry.hasNotch)?.absoluteString ?? "none")")
         case let key where key.hasPrefix("key:"): press(String(key.dropFirst(4)))
+        case let hold where hold.hasPrefix("key-hold:"): self.hold(String(hold.dropFirst(9)))
         case let click where click.hasPrefix("click:"): self.click(String(click.dropFirst(6)))
         case let drag where drag.hasPrefix("drag:"): self.drag(String(drag.dropFirst(5)))
         case let swipe where swipe.hasPrefix("swipe:"): self.swipe(String(swipe.dropFirst(6)))
@@ -187,12 +188,26 @@ final class DebugHooks {
         Self.log("clock \(date.formatted(.iso8601)), visibleLatest=\(model.feed?.latest.date ?? "none"), waiting=\(model.waitingStatus?.label ?? "none")")
     }
 
-    private func press(_ name: String) {
+    /// A held key: one press, then the system's repeats, 30 a second, with a
+    /// capture halfway through the repeats. `up` or `up,<repeats>` (12 by default).
+    private func hold(_ spec: String) {
+        let parts = spec.split(separator: ",").map(String.init)
+        let repeats = max(parts.count > 1 ? Int(parts[1]) ?? 12 : 12, 1)
+        press(parts[0])
+        for index in 1...repeats {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25 + Double(index - 1) / 30) { [weak self] in
+                self?.press(parts[0], isARepeat: true)
+                if index == (repeats + 1) / 2 { self?.capture("key-hold") }
+            }
+        }
+    }
+
+    private func press(_ name: String, isARepeat: Bool = false) {
         guard let (code, characters) = Self.keyCodes[name],
               let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: name.hasPrefix("cmd-") ? .command : [],
                                            timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: panel.windowNumber, context: nil, characters: characters,
-                                           charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+                                           charactersIgnoringModifiers: characters, isARepeat: isARepeat, keyCode: code)
         else { return Self.log("unknown key \(name)") }
         NSApp.postEvent(event, atStart: false)
     }

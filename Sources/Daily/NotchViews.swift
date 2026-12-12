@@ -7,6 +7,9 @@ import SwiftUI
 /// with the current mode's content inside.
 struct NotchRootView: View {
     @ObservedObject var model: NotchModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The mode on screen before the latest change, to tell opening from closing.
+    @State private var shownMode: NotchModel.Mode?
 
     var body: some View {
         Group {
@@ -18,16 +21,30 @@ struct NotchRootView: View {
         }
         .id(model.renderToken)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: model.placement == .menuBar ? .topTrailing : .top)
-        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.mode)
+        .animation(modeAnimation, value: model.mode)
         // List and Cards are different sizes: the shape springs between them as it
         // does between modes, and when the "Showing …" line comes or goes.
-        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.viewMode)
-        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: model.showsWaitingLine)
+        .animation(reduceMotion ? .reducedMotion : .panelOpen, value: model.viewMode)
+        .animation(reduceMotion ? nil : .panelOpen, value: model.showsWaitingLine)
+        .onChange(of: model.mode, initial: true) { _, mode in shownMode = mode }
         .environment(\.openURL, OpenURLAction { url in
             model.follow(url)
             return .handled
         })
         .contextMenu { NotchMenu(model: model) }
+    }
+
+    /// Opening springs out of the notch; closing is quicker and doesn't
+    /// overshoot. With Reduce Motion, each shape cross-fades in at its size.
+    private var modeAnimation: Animation {
+        if reduceMotion { return .reducedMotion }
+        return PanelMotion.isClosing(from: shownMode, to: model.mode) ? .panelClose : .panelOpen
+    }
+
+    /// With Reduce Motion, each mode and view is its own shape, so changing
+    /// one cross-fades the panel at its new size rather than growing it.
+    private var shapeIdentity: String {
+        reduceMotion ? "\(model.mode)-\(model.viewMode)" : ""
     }
 
     private var notchBody: some View {
@@ -46,6 +63,8 @@ struct NotchRootView: View {
         // Over the foot of the panel, as the List's own foot runs past it
         .overlay(alignment: .bottom) { TextSizeLimitLayer(model: model) }
         .clipShape(shape)
+        .id(shapeIdentity)
+        .transition(.opacity)
     }
 
     @ViewBuilder
@@ -64,6 +83,8 @@ struct NotchRootView: View {
             .overlay(alignment: .bottom) { TextSizeLimitLayer(model: model) }
             .clipShape(shape)
             .overlay(shape.stroke(Theme.border, lineWidth: 1))
+            .id(shapeIdentity)
+            .transition(.opacity)
         }
     }
 
@@ -276,6 +297,7 @@ struct ExpandedView: View {
     @ObservedObject var model: NotchModel
     let feed: Feed
     let day: Feed.Day
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -289,7 +311,7 @@ struct ExpandedView: View {
                 }
                 if let sheet = model.whatsNew {
                     WhatsNewLayer(model: model, sheet: sheet)
-                        .transition(.opacity.combined(with: .offset(y: 12)))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12)))
                 }
             }
             .animation(.easeOut(duration: 0.2), value: model.whatsNew)
@@ -303,13 +325,14 @@ struct ExpandedView: View {
 /// Where `TextSizeLimitTip` comes and goes: in List, while it's open.
 struct TextSizeLimitLayer: View {
     @ObservedObject var model: NotchModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             if model.mode == .expanded, model.viewMode == .list, let limit = model.textSizeLimit {
                 TextSizeLimitTip(limit: limit)
                     .padding(.bottom, 18)
-                    .transition(.opacity.combined(with: .offset(y: 6)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
             }
         }
         .animation(.easeOut(duration: 0.2), value: model.textSizeLimit)
@@ -345,6 +368,10 @@ struct TextSizeLimitTip: View {
 struct DayNav: View {
     @ObservedObject var model: NotchModel
     let feed: Feed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// One highlight that slides from List to Cards and back, as macOS's
+    /// segmented controls do, rather than one fading out as the other fades in.
+    @Namespace private var segmentHighlight
 
     var body: some View {
         ZStack {
@@ -403,7 +430,15 @@ struct DayNav: View {
                 .foregroundStyle(on ? Theme.headline : Theme.muted)
                 .padding(.horizontal, 11)
                 .frame(height: 24)
-                .background(Capsule().fill(on ? Theme.segmentOn : Color.clear))
+                .background {
+                    if on {
+                        // With Reduce Motion each segment has its own highlight,
+                        // so they cross-fade in place instead.
+                        Capsule()
+                            .fill(Theme.segmentOn)
+                            .matchedGeometryEffect(id: reduceMotion ? "\(mode)" : "on", in: segmentHighlight)
+                    }
+                }
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -687,6 +722,7 @@ struct ItemRow: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { model.open(item.url) }
+        .dimsWhilePressed(model: model, item: item)
     }
 
     private var promptBlock: some View {
@@ -700,6 +736,7 @@ struct ItemRow: View {
             }
             .contentShape(Rectangle())
             .onTapGesture { model.open(item.url) }
+            .dimsWhilePressed(model: model, item: item)
 
             promptPanel
                 .padding(.leading, 16)
@@ -748,6 +785,7 @@ struct ItemRow: View {
         let shown = copied || model.hoveredItem == item.title
         return Button { model.copyPost(item) } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .copySwap(copied)
                 .font(.system(size: sizes.copyIcon, weight: copied ? .bold : .medium))
                 .foregroundStyle(copied ? Theme.copiedGreen : Theme.muted)
                 .frame(width: Self.iconTarget, height: Self.iconTarget)
@@ -847,6 +885,7 @@ struct ItemRow: View {
         let copied = model.isCopied(item, .prompt)
         return Button { model.copyPrompt(item) } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .copySwap(copied)
                 .font(.system(size: sizes.copyIcon, weight: copied ? .bold : .medium))
                 .foregroundStyle(copied ? Theme.copiedGreen : Theme.muted)
                 .frame(width: Self.iconTarget, height: Self.iconTarget)
@@ -1174,6 +1213,7 @@ enum WrapWidths {
 struct DailyCards: View {
     @ObservedObject var model: NotchModel
     let day: Feed.Day
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let cards = day.cards
@@ -1198,10 +1238,10 @@ struct DailyCards: View {
             ZStack {
                 if cards.indices.contains(model.cardIndex) {
                     // Like a phone feed: the next card comes up from below, the previous
-                    // one back down from above.
+                    // one back down from above. With Reduce Motion they cross-fade.
                     Poster(model: model, card: cards[model.cardIndex])
                         .id(model.cardIndex)
-                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 24 * CGFloat(model.cardStep))), removal: .opacity))
+                        .transition(.asymmetric(insertion: reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 24 * CGFloat(model.cardStep))), removal: .opacity))
                 }
             }
             .frame(width: Poster.size.width, height: Poster.size.height)
@@ -1277,6 +1317,8 @@ struct Poster: View {
             case .dragging(let y), .moved(let y): y
             }
         }
+
+        var isPressing: Bool { self == .pressing }
     }
 
     @State private var drag: DragState = .idle
@@ -1347,6 +1389,10 @@ struct Poster: View {
         }
         .coordinateSpace(name: "poster")
         .onPreferenceChange(PromptFrameKey.self) { promptFrame = $0 }
+        // Pressed, the card gives a little, so a click that opens the post is
+        // felt before the post opens. It's back to full size once it drags.
+        .scaleEffect(drag.isPressing ? 0.98 : 1)
+        .animation(.press, value: drag.isPressing)
         .offset(y: drag.offset)
         .opacity(model.draggedItem == card.item ? DragOutLook.sourceOpacity : 1)
         .animation(.easeOut(duration: 0.15), value: model.draggedItem == card.item)
@@ -1362,7 +1408,7 @@ struct Poster: View {
                 guard dragToken == token else { return }
                 switch drag {
                 case .dragging:
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { drag = .idle }
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) { drag = .idle }
                 case .pressing:
                     drag = .idle
                 case .idle, .moved:
@@ -1740,6 +1786,7 @@ struct Poster: View {
             Button { model.copyPrompt(card.item) } label: {
                 HStack(spacing: 7) {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .copySwap(copied)
                         .font(.system(size: 12, weight: .semibold))
                     Text(copied ? "Copied" : "Copy prompt")
                         .font(Theme.body(13, .semibold))
@@ -1826,6 +1873,7 @@ struct Poster: View {
         let copied = model.isCopied(card.item, .post) || (isPrompt && model.isCopied(card.item, .prompt))
         return Button { model.copyPost(card.item) } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .copySwap(copied)
                 .font(.system(size: 13, weight: copied ? .bold : .medium))
                 .foregroundStyle(ink.opacity(0.85))
                 .frame(width: 30, height: 30)
@@ -1893,9 +1941,10 @@ struct Poster: View {
                 case .page:
                     break
                 }
-                // Past the first or last card there's nowhere to go: it gives a little, then stops.
+                // Past the first or last card there's nowhere to go: it gives,
+                // stiffening as it's pulled further, as scroll views do.
                 let canMove = dy < 0 ? model.cardIndex < model.cards.count - 1 : model.cardIndex > 0
-                drag = .dragging(canMove ? dy : dy / 4)
+                drag = .dragging(canMove ? dy : PanelMotion.rubberBand(dy))
             }
             .onEnded { value in
                 // Taken out of the notch, by the poster or its Copy icon: the
@@ -1921,9 +1970,63 @@ struct Poster: View {
                     // Moved: this poster fades out where it was let go.
                     drag = .moved(offset)
                 } else {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { drag = .idle }
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) { drag = .idle }
                 }
             }
+    }
+}
+
+/// A List row dims while the mouse is down on it, as macOS's plain buttons
+/// do, so a click that opens a story is felt before the story opens. The
+/// rows aren't buttons: their links and Copy icon take their own clicks.
+private struct DimsWhilePressed: ViewModifier {
+    @ObservedObject var model: NotchModel
+    let item: Feed.Item
+    @State private var isPressed = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isPressed ? Self.pressedOpacity : 1)
+            .animation(.press, value: isPressed)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in if !isPressed { isPressed = true } }
+                    .onEnded { _ in isPressed = false }
+            )
+            // Dragged out of the notch, the drag session has the mouse and the
+            // gesture may never end here: the row's drag-out fade takes over.
+            .onChange(of: model.draggedItem == item) { _, dragged in
+                if dragged { isPressed = false }
+            }
+    }
+
+    /// The dim of a pressed plain button on macOS.
+    static let pressedOpacity = 0.75
+}
+
+private extension View {
+    func dimsWhilePressed(model: NotchModel, item: Feed.Item) -> some View {
+        modifier(DimsWhilePressed(model: model, item: item))
+    }
+}
+
+/// A Copy icon turning into a tick and back: the symbols blur into each
+/// other with the system's replace effect, rather than one popping in for
+/// the other. With Reduce Motion they cross-fade.
+private struct CopySwap: ViewModifier {
+    let copied: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+            .animation(.easeOut(duration: 0.2), value: copied)
+    }
+}
+
+private extension View {
+    func copySwap(_ copied: Bool) -> some View {
+        modifier(CopySwap(copied: copied))
     }
 }
 
