@@ -37,6 +37,8 @@ cp "$BIN/Daily" "$APP/Contents/MacOS/$EXECUTABLE"
 cp Support/Info.plist "$APP/Contents/Info.plist"
 # The icon is drawn by scripts/make-icon.sh and committed.
 cp Support/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# What's new, which the right-click menu shows (WhatsNewSheet.swift).
+cp WHATS_NEW.md "$APP/Contents/Resources/WHATS_NEW.md"
 
 # Sparkle, for updates. ditto keeps the framework's symlinks. Keep
 # Installer.xpc so updates can replace the app from inside the App Sandbox;

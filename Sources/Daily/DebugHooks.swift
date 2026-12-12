@@ -97,6 +97,12 @@ final class DebugHooks {
             .debounce(for: .milliseconds(700), scheduler: RunLoop.main)
             .sink { [weak self] size in self?.capture("text-\(size.rawValue)") }
             .store(in: &cancellables)
+        model.$whatsNew
+            .dropFirst()
+            .removeDuplicates()
+            .debounce(for: .milliseconds(700), scheduler: RunLoop.main)
+            .sink { [weak self] sheet in self?.capture(sheet == nil ? "whats-new-closed" : "whats-new") }
+            .store(in: &cancellables)
         model.$copied
             .dropFirst()
             .sink { copied in Self.log("copied \(copied.map { "\($0.what) \"\($0.title)\"" } ?? "cleared")") }
@@ -139,6 +145,11 @@ final class DebugHooks {
             guard xy.count == 2 else { Self.log("bad point \(menu)"); break }
             openAndCaptureMenu(submenu: rest.count > 1 ? rest[1] : nil, at: NSPoint(x: xy[0], y: xy[1]))
         case "about": showAndCaptureAbout()
+        case "whats-new": model.showWhatsNew()
+        case let seen where seen.hasPrefix("whats-new-seen:"):
+            // Pretend this Mac last read the notes of this version ("none" forgets)
+            let version = String(seen.dropFirst(15))
+            model.setLastSeenWhatsNew(version == "none" ? nil : version)
         case "check-updates": checkForUpdatesAndCapture()
         case "windows": captureOtherWindows()
         case "quit": NSApp.terminate(nil)

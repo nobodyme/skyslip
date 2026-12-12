@@ -11,6 +11,8 @@
 #   scripts/debug.sh menu|menu:<item>|about|bug-url   (menu:<item> opens that item's submenu too)
 #   scripts/debug.sh menu@<x>,<y>[:<item>]   (right-clicks that point, from the panel's top-left: a story's own menu)
 #   scripts/debug.sh check-updates|windows|quit
+#   scripts/debug.sh whats-new   (the menu's What's New in …)
+#   scripts/debug.sh whats-new-seen:<version>|whats-new-seen:none   (pretend this Mac last read that version's notes)
 set -eu
 swift - "$1" <<'SWIFT'
 import Foundation

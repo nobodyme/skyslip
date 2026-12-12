@@ -518,6 +518,12 @@ final class NotchController {
                 return nil
             }
             if !event.modifierFlags.intersection([.control, .option]).isEmpty { return nil }
+            // What's new sits over the day: Esc closes it, and the keys that
+            // would move the day or card under it wait until it's gone.
+            if model.whatsNew != nil {
+                if event.keyCode == 53 { model.closeWhatsNew() }
+                return nil
+            }
             let chars = event.charactersIgnoringModifiers
             let isNonASCII = chars?.unicodeScalars.contains(where: { !$0.isASCII }) == true
             if chars?.lowercased() == "t" || (isNonASCII && event.keyCode == 17) {
@@ -538,6 +544,11 @@ final class NotchController {
         guard event.type == .scrollWheel else { return event }
         let phase = Self.scrollPhase(of: event)
         let time = ProcessInfo.processInfo.systemUptime
+        if model.whatsNew != nil {
+            // Its notes scroll; nothing pages or changes the day under it.
+            scrollPager.reset()
+            return event
+        }
         guard model.viewMode == .cards else {
             // List scrolls itself up and down; a sideways swipe changes the day.
             if case .day(let day) = scrollPager.handle(phase: phase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY, time: time) {
