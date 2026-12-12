@@ -124,7 +124,7 @@ final class DebugHooks {
             .dropFirst()
             .sink { copied in Self.log("copied \(copied.map { "\($0.what) \"\($0.title)\"" } ?? "cleared")") }
             .store(in: &cancellables)
-        model.$hoveredItem
+        model.listHover.$item
             .dropFirst()
             .removeDuplicates()
             .sink { title in Self.log("hoveredItem \(title.map { "\"\($0.prefix(40))\"" } ?? "none")") }
@@ -535,7 +535,7 @@ final class DebugHooks {
         let file = captureDir.appendingPathComponent(String(format: "%02d-%@.png", counter, name))
         try? rep.representation(using: .png, properties: [:])?.write(to: file)
         let frame = panel.frame
-        Self.log("captured \(file.lastPathComponent) panel=\(Int(frame.origin.x)),\(Int(frame.origin.y)) \(Int(frame.width))x\(Int(frame.height)) key=\(panel.isKeyWindow) ignoresMouse=\(panel.ignoresMouseEvents)")
+        Self.log("captured \(file.lastPathComponent) panel=\(Int(frame.origin.x)),\(Int(frame.origin.y)) \(Int(frame.width))x\(Int(frame.height)) key=\(panel.isKeyWindow) ignoresMouse=\(panel.ignoresMouseEvents) alpha=\(panel.alphaValue)")
     }
 }
 #else

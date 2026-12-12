@@ -92,6 +92,28 @@ final class NotchController {
     private var hoverTimer: Timer?
     private var rebuildTimer: Timer?
     private var debugHooks: DebugHooks?
+    /// While the panel waits for macOS to put a new menu bar icon in the menu
+    /// bar (`waitForIcon`): the observer of the icon's window moving, and the
+    /// timer that gives up on it. Nil the rest of the time, so idle costs nothing.
+    private var iconWait: (observer: NSObjectProtocol, timer: Timer)?
+    /// The icon didn't move into the menu bar in time: place the panel without it.
+    private var gaveUpOnIcon = false
+    /// True from the moment the open panel starts fading out for a placement
+    /// change until it has faded in at its new place (`fadeOutForPlacement`).
+    /// Meanwhile `apply` leaves the panel's alpha to the fade.
+    private var placementFading = false
+    private var menuObservers: [NSObjectProtocol] = []
+    /// One of the app's menus is open. Its pointer-move monitors are taken
+    /// down meanwhile: while a global mouse-moved monitor is installed, macOS
+    /// starves the background mouse-moved events copied to a non-front app's
+    /// menu, so the highlight freezes and skips items during a sweep.
+    private var menuIsOpen = false
+    /// When the panel last appeared, in uptime: when it was made, when it last
+    /// went from showing nothing to a pill, a peek or the day, and when macOS
+    /// last changed its mind about whether it's visible (`isSteadilyShown`).
+    private var appearedAt = ProcessInfo.processInfo.systemUptime
+    /// Counts the placement fades, so a fade's end that's been overtaken does nothing.
+    private var placementFadeGeneration = 0
 
     init(model: NotchModel) {
         self.model = model
@@ -100,8 +122,33 @@ final class NotchController {
         hosting.sizingOptions = []
         panel.contentView = hosting
         model.canPop = { [weak panel] in panel?.isOnActiveSpace ?? false }
+        // Menus post these on the main thread; a nil queue runs them there and
+        // then, before the menu draws.
+        menuObservers = [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)].map { name, began in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self, weak model] _ in
+                MainActor.assumeIsolated {
+                    model?.menuTracking(began: began)
+                    guard let self else { return }
+                    self.menuIsOpen = began
+                    self.updateMonitors(for: self.model.state.phase)
+                    // Catch up after the menu item's action (if any) runs, in case
+                    // the pointer moved off the pill/peek or beside Cards while
+                    // monitors were off.
+                    if !began {
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, !self.menuIsOpen, !self.placementFading else { return }
+                            self.mouseMoved()
+                        }
+                    }
+                }
+            }
+        }
         // No mouse-moved events come during a drag: the drag says where it is.
         model.dragOutMoved = { [weak self] point in self?.passClicksOutsideShape(at: point) }
+        model.hideBeforePlacementChange = { [weak self] change in
+            guard let self else { return change() }
+            self.fadeOutForPlacement(then: change)
+        }
         model.isPointerOverPanel = { [weak self] in
             guard let self else { return false }
             // A few points of slack: the pointer can rest on the screen's very top edge.
@@ -124,7 +171,11 @@ final class NotchController {
             .removeDuplicates()
             .sink { [weak self] phase in self?.updateMonitors(for: phase) }
             .store(in: &cancellables)
+        // The menu bar icon shows only the unread count: the other changes to
+        // the state (every card, day and mode) leave its title alone.
         model.$state
+            .map { $0.isUnread ? $0.feed?.latest.count ?? 0 : 0 }
+            .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.statusItem.update() }
             .store(in: &cancellables)
@@ -196,7 +247,9 @@ final class NotchController {
         // On becoming visible, rebuild the views at their current state.
         NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: panel)
             .sink { [weak self] _ in
-                guard let self, self.panel.occlusionState.contains(.visible) else { return }
+                guard let self else { return }
+                self.appearedAt = ProcessInfo.processInfo.systemUptime
+                guard self.panel.occlusionState.contains(.visible) else { return }
                 DebugHooks.log("became visible in \(self.model.mode); rebuilding views")
                 self.model.renderToken += 1
                 // A pop held back because the panel wasn't visible yet goes out now.
@@ -226,12 +279,101 @@ final class NotchController {
     }
 
     private func applyPlacement(_ placement: Placement) {
+        stopWaitingForIcon()
+        gaveUpOnIcon = false
         statusItem.setVisible(placement == .menuBar)
         reposition()
         apply(model.mode)
         updateMonitors(for: model.state.phase)
         model.renderToken += 1
+        // Waiting for the menu bar icon, the panel fades in once it's placed.
+        if iconWait == nil { fadeInAfterPlacement() }
     }
+
+    /// Whether the panel shows something people are looking at: the peek or the day.
+    private var panelIsOpen: Bool { model.mode == .peek || model.mode == .expanded }
+
+    /// Moving between the notch and the menu bar with the panel open, the
+    /// panel fades out where it is, in the look it has there, and fades in at
+    /// its new place, as menu bar popovers appear. Without it, the views
+    /// restyled in place and then jumped. Closed, the change is immediate.
+    private func fadeOutForPlacement(then change: @escaping @MainActor () -> Void) {
+        guard panelIsOpen, panel.alphaValue > 0 || placementFading else { return change() }
+        placementFading = true
+        placementFadeGeneration += 1
+        let generation = placementFadeGeneration
+        if debugHooks != nil { DebugHooks.log("placement fade out from \(Int(panel.frame.minX)),\(Int(panel.frame.minY))") }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Self.reduceMotion ? 0.08 : 0.14
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let before = self.model.placement
+                // Always made, even if the panel closed meanwhile.
+                change()
+                if generation != self.placementFadeGeneration {
+                    // Closed meanwhile (`endPlacementFade`): this fade ran to 0 over what `apply` set.
+                    if !self.placementFading { self.panel.alphaValue = self.restingAlpha }
+                } else if self.model.placement == before {
+                    // Asked back to where it was before the fade ended: nothing moves, so fade in here.
+                    self.fadeInAfterPlacement()
+                }
+            }
+        })
+    }
+
+    /// Ends a placement fade: fades the open panel in at its new place, or,
+    /// if it closed meanwhile, gives it the alpha `apply` would have.
+    private func fadeInAfterPlacement() {
+        guard placementFading else { return }
+        placementFadeGeneration += 1
+        let generation = placementFadeGeneration
+        guard panelIsOpen else {
+            placementFading = false
+            panel.alphaValue = restingAlpha
+            return
+        }
+        if debugHooks != nil { DebugHooks.log("placement fade in at \(Int(panel.frame.minX)),\(Int(panel.frame.minY)) \(Int(panel.frame.width))x\(Int(panel.frame.height))") }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Self.reduceMotion ? 0.1 : 0.2
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 1
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard generation == self.placementFadeGeneration else {
+                    // Closed meanwhile: this fade ran to 1 over what `apply` set.
+                    if !self.placementFading { self.panel.alphaValue = self.restingAlpha }
+                    return
+                }
+                self.placementFading = false
+                // The mode may have changed during the fade: end on the alpha it wants.
+                self.panel.alphaValue = self.restingAlpha
+                if self.debugHooks != nil { DebugHooks.log("placement fade done, alpha=\(self.panel.alphaValue)") }
+            }
+        })
+    }
+
+    /// Whether the panel shows a pill, a peek or the day. In Menu Bar mode the
+    /// closed panel is see-through, whatever the mode.
+    private var isShown: Bool { model.mode != .hidden && panel.alphaValue > 0 }
+
+    /// Whether the panel has been showing something, where people can see it,
+    /// for as long as an animation takes. SwiftUI's animation clock can fail
+    /// to run for a panel that has just appeared or just become visible
+    /// (`scheduleRebuild`), and not otherwise.
+    private var isSteadilyShown: Bool {
+        isShown && panel.isOnActiveSpace && panel.occlusionState.contains(.visible)
+            && ProcessInfo.processInfo.systemUptime - appearedAt > 0.5
+    }
+
+    /// The panel's alpha when no fade is running: in Menu Bar mode it's
+    /// see-through unless open (`apply`); on the notch, always shown.
+    private var restingAlpha: CGFloat { model.placement == .menuBar && !panelIsOpen ? 0 : 1 }
+
+    private static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// The panel's frame in `mode`.
     private func frame(for mode: NotchModel.Mode) -> NSRect {
@@ -278,9 +420,55 @@ final class NotchController {
     /// in it by the span it's placed in, so the model learns that here, as the
     /// panel moves, rather than whenever a frame is worked out.
     private func setPanelFrame(_ frame: NSRect, display: Bool) {
+        if model.placement == .menuBar && waitForIcon() { return }
         let span = model.placement == .menuBar ? menuBarPlace()?.span : nil
         if model.menuBarSpan != span { model.menuBarSpan = span }
         panel.setFrame(frame, display: display)
+    }
+
+    /// A new menu bar icon starts below the bottom of the screen, and macOS
+    /// moves it into the menu bar about 0.1 s later. Placed under it before
+    /// then, the panel went below the screen too ("Move to Menu Bar" with the
+    /// day open). Returns true while the panel should stay where it is: it's
+    /// placed when the icon's window moves, or after 1 s without the icon,
+    /// at the right of the menu bar.
+    private func waitForIcon() -> Bool {
+        guard !gaveUpOnIcon, let window = statusItem.buttonWindow, !statusItem.isPlaced else { return false }
+        guard iconWait == nil else { return true }
+        if debugHooks != nil { DebugHooks.log("menu bar icon not placed yet at \(Int(window.frame.minX)),\(Int(window.frame.minY)); waiting for it to move") }
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.stopWaitingForIcon()
+                self.reposition()
+                self.fadeInAfterPlacement()
+                if self.debugHooks != nil {
+                    DebugHooks.log("menu bar icon moved to \(Int(window.frame.minX)),\(Int(window.frame.minY)); panel=\(Int(self.panel.frame.minX)),\(Int(self.panel.frame.minY)) \(Int(self.panel.frame.width))x\(Int(self.panel.frame.height))")
+                }
+            }
+        }
+        let timer = Timer(timeInterval: 1, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.debugHooks != nil { DebugHooks.log("menu bar icon still not placed after 1 s; placing without it") }
+                self.stopWaitingForIcon()
+                self.gaveUpOnIcon = true
+                self.reposition()
+                self.fadeInAfterPlacement()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        iconWait = (observer, timer)
+        return true
+    }
+
+    private func stopWaitingForIcon() {
+        guard let iconWait else { return }
+        NotificationCenter.default.removeObserver(iconWait.observer)
+        iconWait.timer.invalidate()
+        self.iconWait = nil
     }
 
     private func frame(for size: CGSize) -> NSRect {
@@ -334,6 +522,9 @@ final class NotchController {
 
     private func apply(_ mode: NotchModel.Mode) {
         if debugHooks != nil { DebugHooks.log("apply \(mode) placement=\(model.placement.rawValue) visible=\(panel.occlusionState.contains(.visible))") }
+        // Asked before anything below changes the panel.
+        let wasSteadilyShown = isSteadilyShown
+        if !isShown && mode != .hidden { appearedAt = ProcessInfo.processInfo.systemUptime }
         shrinkTimer?.invalidate()
         shrinkTimer = nil
         rebuildTimer?.invalidate()
@@ -349,6 +540,7 @@ final class NotchController {
             if !showPanel {
                 // Keep the panel ordered in (transparent and click-through) so
                 // `panel.isOnActiveSpace` still suppresses peeks in full-screen apps.
+                endPlacementFade()
                 panel.alphaValue = 0
                 setPanelFrame(frame(for: CGSize(width: 1, height: 1)), display: false)
                 if panel.isKeyWindow { panel.resignKey() }
@@ -360,7 +552,7 @@ final class NotchController {
                     self.fit(NotchLayout.panelSize(for: mode, model: self.model)) { [weak self] in
                         self?.model.mode == mode && self?.model.placement == .menuBar
                     }
-                    self.panel.alphaValue = 1
+                    if !self.placementFading { self.panel.alphaValue = 1 }
                     self.panel.orderFrontRegardless()
                 }
             } else {
@@ -370,17 +562,19 @@ final class NotchController {
                     self.fit(NotchLayout.panelSize(for: .expanded, model: self.model)) { [weak self] in
                         self?.model.mode == .expanded && self?.model.placement == .menuBar
                     }
-                    self.panel.alphaValue = 1
+                    if !self.placementFading { self.panel.alphaValue = 1 }
                     self.panel.orderFrontRegardless()
                     self.panel.makeKey()
                 }
             }
-            scheduleRebuild(for: mode)
+            scheduleRebuild(for: mode, wasSteadilyShown: wasSteadilyShown)
             return
         }
 
         panel.hasShadow = false
-        panel.alphaValue = 1
+        // `model.mode` is still the old mode here: `@Published` sends in `willSet`.
+        if mode != .peek && mode != .expanded { endPlacementFade() }
+        if !placementFading { panel.alphaValue = 1 }
         // Open, the size subscription fits the panel. For other modes, defer `fit`
         // out of `@Published`'s `willSet` so the new `state` (and `feed` on first
         // launch peek) is stored before `panel.setFrame` triggers `NSHostingView` layout.
@@ -398,7 +592,7 @@ final class NotchController {
         // (just after it appears, or right after it becomes visible), and a stalled
         // animation stays on its first frame. Once the animation should be done,
         // rebuild the views at the final state. If it ran normally, nothing changes.
-        scheduleRebuild(for: mode)
+        scheduleRebuild(for: mode, wasSteadilyShown: wasSteadilyShown)
         // Hidden, it's only the notch: let clicks fall through to the menu bar.
         panel.ignoresMouseEvents = mode == .hidden
         if mode == .expanded {
@@ -408,15 +602,36 @@ final class NotchController {
         }
     }
 
+    /// Closing mid-fade: the fade's end does nothing, and `apply` sets the alpha.
+    /// A fade-out still to finish leaves the placement change to its end.
+    private func endPlacementFade() {
+        guard placementFading else { return }
+        if debugHooks != nil { DebugHooks.log("placement fade ended: closed mid-fade") }
+        placementFading = false
+        placementFadeGeneration += 1
+    }
+
     /// Runs in `.common` RunLoop modes so collapsing still finishes cleanly even
     /// while a modal alert (`NSAlert.runModal`, e.g. Sparkle's "You're up to date!")
     /// holds the run loop in `.modalPanel` mode.
-    private func scheduleRebuild(for mode: NotchModel.Mode) {
+    ///
+    /// Not after pulling the day down from a pill or a peek that was steadily
+    /// on screen (`wasSteadilyShown`), if the panel stays so: the clock was
+    /// running, and the rebuild would lay the whole day out a second time,
+    /// half a second into the open. Every other change still rebuilds: closing
+    /// too, as an alert can stop its animation part-way.
+    private func scheduleRebuild(for mode: NotchModel.Mode, wasSteadilyShown: Bool) {
         rebuildTimer?.invalidate()
+        let appearedAt = appearedAt
         let timer = Timer(timeInterval: 0.5, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.model.mode == mode else { return }
                 self.rebuildTimer = nil
+                if mode == .expanded, wasSteadilyShown, self.appearedAt == appearedAt,
+                   self.panel.isOnActiveSpace, self.panel.occlusionState.contains(.visible) {
+                    if self.debugHooks != nil { DebugHooks.log("no safeguard rebuild: the panel was on screen throughout") }
+                    return
+                }
                 self.model.renderToken += 1
             }
         }
@@ -518,7 +733,7 @@ final class NotchController {
                 needsPointer = false
             }
         }
-        if needsPointer {
+        if needsPointer && !menuIsOpen {
             if mouseMoveMonitors.isEmpty {
                 if let monitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
                     MainActor.assumeIsolated { self?.mouseMoved() }
@@ -546,7 +761,9 @@ final class NotchController {
         if model.mode != .hidden { cancelHoverTimer() }
         switch model.mode {
         case .hidden:
-            guard model.placement == .notch, isOnNotch(point) else { return cancelHoverTimer() }
+            // Not in a full-screen app's Space, where the panel isn't shown:
+            // reaching for the menu bar there would open a pill nobody can see.
+            guard model.placement == .notch, isOnNotch(point), panel.isOnActiveSpace else { return cancelHoverTimer() }
             guard hoverTimer == nil else { return }
             let wait = hoverDwell.wait(at: ProcessInfo.processInfo.systemUptime)
             guard wait > 0 else { return model.hoverNotch() }
@@ -556,7 +773,8 @@ final class NotchController {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.hoverTimer = nil
-                    guard self.model.mode == .hidden, self.model.placement == .notch, self.isOnNotch(NSEvent.mouseLocation) else { return }
+                    guard self.model.mode == .hidden, self.model.placement == .notch, self.isOnNotch(NSEvent.mouseLocation),
+                          self.panel.isOnActiveSpace else { return }
                     self.model.hoverNotch()
                 }
             }

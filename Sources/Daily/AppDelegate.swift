@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // login from the first launch once installed. "Open at login" in the
         // notch's menu turns it off. Dev builds run from build/ are left alone.
         if LoginItem.isInstalled, preferences.isFirstLaunch() { LoginItem.setEnabled(true) }
+        model.refreshOpensAtLogin()
 
         if let cached = client.cached() { model.show(cached) }
         refresh(after: 0)
