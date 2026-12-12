@@ -33,6 +33,7 @@ public final class Preferences: @unchecked Sendable {
         static let feedURL = "feedURL"
         #endif
         static let launchedBefore = "launchedBefore"
+        static let lastSeenWhatsNew = "lastSeenWhatsNew"
     }
 
     /// Cards until someone picks List: one story at a time, in its colour, stands
@@ -79,6 +80,15 @@ public final class Preferences: @unchecked Sendable {
     public var etag: String? {
         get { defaults.string(forKey: Key.etag) }
         set { defaults.set(newValue, forKey: Key.etag) }
+    }
+
+    /// The version whose What's new this Mac last showed. The right-click menu's
+    /// "What's New in …" lists every version after it. Set to the running
+    /// version on a launch that finds it empty (a new install, or the first
+    /// version with What's new), so only later versions count as new.
+    public var lastSeenWhatsNew: String? {
+        get { defaults.string(forKey: Key.lastSeenWhatsNew) }
+        set { defaults.set(newValue, forKey: Key.lastSeenWhatsNew) }
     }
 
     /// Where to read the feed from. In debug builds, override with
