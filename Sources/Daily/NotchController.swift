@@ -91,6 +91,9 @@ final class NotchController {
     private var hoverDwell = HoverDwell()
     private var hoverTimer: Timer?
     private var rebuildTimer: Timer?
+    /// ⌘ held alone in List: the wait before its ⌘1–⌘9 badges show
+    /// (`ListShortcut.revealDelay`). Nil the rest of the time.
+    private var shortcutHintTimer: Timer?
     private var debugHooks: DebugHooks?
     /// While the panel waits for macOS to put a new menu bar icon in the menu
     /// bar (`waitForIcon`): the observer of the icon's window moving, and the
@@ -236,6 +239,11 @@ final class NotchController {
         }
         .store(in: &cancellables)
         installLocalInputMonitor()
+        // ⌘-Tab to another app takes ⌘'s release with it: the badges go when
+        // the panel stops taking keys.
+        NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: panel)
+            .sink { [weak self] _ in self?.hideShortcutHints() }
+            .store(in: &cancellables)
         debugHooks = DebugHooks.installIfEnabled(model: model, panel: panel) { [weak self] in
             guard let self else { return .zero }
             return self.shapeFrame(for: self.model.mode)
@@ -669,7 +677,10 @@ final class NotchController {
         // Return nil for consumed events so they don't reach the panel and make
         // macOS beep. Returning a Sendable Bool from `assumeIsolated` avoids
         // passing non-Sendable `NSEvent` out of the MainActor closure.
-        localInputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel], handler: { [weak self] event in
+        // A local monitor hears only events sent to this app's own windows, so
+        // `.flagsChanged` costs nothing while someone types elsewhere: it fires
+        // only for modifier keys pressed while the pulled-down panel takes keys.
+        localInputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .scrollWheel], handler: { [weak self] event in
             let consumed = MainActor.assumeIsolated {
                 self?.consume(event) ?? false
             }
@@ -817,6 +828,8 @@ final class NotchController {
     /// a sideways swipe changes the day, in Cards and List.
     /// While a card's sheet (a whole prompt or story) is open, Esc closes the sheet rather than the day,
     /// and scrolling stays in the sheet. The arrow keys still move on, closing it.
+    /// In List, ⌘1 to ⌘9 open the day's first nine items, and holding ⌘ alone
+    /// shows each one's number (`ListShortcut`).
     /// In List, ⌘+ and ⌘− make the text a size bigger or smaller (`TextSize`),
     /// as in Mail, Messages and News, with a tip at either end. Cards keep one size for everyone.
     /// Other keys do nothing, quietly: nothing in the panel takes typing, so
@@ -826,12 +839,22 @@ final class NotchController {
         guard model.mode == .expanded, event.window === panel || event.window == nil else { return false }
         // While a story is being dragged out, keys and swipes belong to the drag
         // (Esc cancels it): they don't page, change days or close the panel.
-        guard !model.isDraggingOut else { return false }
+        guard !model.isDraggingOut else { hideShortcutHints(); return false }
+        if event.type == .flagsChanged {
+            updateShortcutHints(event.modifierFlags)
+            return false
+        }
         if event.type == .keyDown {
+            // Any key, ⌘C or ⌘+ among them, puts the badges away.
+            hideShortcutHints()
             if event.modifierFlags.contains(.command) {
+                let commandAlone = event.modifierFlags.intersection([.shift, .option, .control]).isEmpty
                 // ⌘C: the List item under the pointer, or the card in front
                 let isC = event.charactersIgnoringModifiers?.lowercased() == "c" || event.keyCode == 8
-                if isC, event.modifierFlags.intersection([.shift, .option, .control]).isEmpty, model.copyForKeyboard() { return true }
+                if isC, commandAlone, model.copyForKeyboard() { return true }
+                // ⌘1–⌘9: open that item in List
+                if commandAlone, let number = ListShortcut.number(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers),
+                   model.openListItem(number: number) { return true }
                 guard model.viewMode == .list,
                       let step = TextSize.shortcutStep(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers) else { return false }
                 // At the biggest or smallest size, it stays there and says so.
@@ -897,6 +920,33 @@ final class NotchController {
         case nil: break
         }
         return true
+    }
+
+    /// ⌘ pressed or released, or another modifier with it. Held alone in List
+    /// for `ListShortcut.revealDelay`, ⌘ shows the ⌘1–⌘9 badges; anything else
+    /// hides them. The wait keeps them from flashing for ⌘C and ⌘+.
+    private func updateShortcutHints(_ flags: NSEvent.ModifierFlags) {
+        let held = flags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        guard held == .command, model.viewMode == .list, model.whatsNew == nil else { return hideShortcutHints() }
+        guard shortcutHintTimer == nil, !model.shortcutHints.shown else { return }
+        let timer = Timer(timeInterval: ListShortcut.revealDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.shortcutHintTimer = nil
+                // Still held, as the keyboard has it now (debug hooks post a ⌘
+                // no keyboard is holding).
+                guard self.debugHooks != nil || NSEvent.modifierFlags.contains(.command) else { return }
+                self.model.showShortcutHints(true)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        shortcutHintTimer = timer
+    }
+
+    private func hideShortcutHints() {
+        shortcutHintTimer?.invalidate()
+        shortcutHintTimer = nil
+        model.showShortcutHints(false)
     }
 
     /// A sideways swipe is ← or →, except that it stays in the notch: past the
