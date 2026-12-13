@@ -6,6 +6,8 @@ How to write a note, and how a release stamps `## Next` with its version, is in 
 
 ## Next
 
+## 1.0.2
+
 - **Open a story from the keyboard.** In List, ⌘1 to ⌘9 open the day's first nine stories. Hold ⌘ to see their numbers. <!-- icon: command -->
 
 ## 0.2.19
