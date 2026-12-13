@@ -125,12 +125,14 @@ enum Snapshot {
         let limits = ["3a8-list-text-smallest", "3a9-list-text-largest"].map {
             (($0, NotchModel.Mode.expanded, ViewMode.list, 0, 0, false, false, false, WaitingStatus?.none, Placement.notch), feed, false)
         }
-        let all = unsized + limits
+        // ⌘ held in List: each of the first nine items' ⌘1–⌘9, over its dot
+        let shortcuts = [(("3a10-list-shortcuts", NotchModel.Mode.expanded, ViewMode.list, 0, 0, false, false, false, WaitingStatus?.none, Placement.notch), feed, false)]
+        let all = unsized + limits + shortcuts
         // List and the peek at the text sizes below Large: the same shots,
         // named "…-text-medium" and "…-text-small".
         let sized: Set<String> = ["2-peek", "2b-peek-short-story", "2c-peek-long-story",
                                   "3a-list", "3a2-list-prompts", "3a4-list-prompt-long", "3a5-list-prompt-long-open",
-                                  "3a6-list-story-hover", "3a7-list-prompt-hover"]
+                                  "3a6-list-story-hover", "3a7-list-prompt-hover", "3a10-list-shortcuts"]
         let runs = all.map { ($0, TextSize.large) } + [TextSize.medium, .small].flatMap { size in
             all.filter { sized.contains($0.0.0) }.map { ($0, size) }
         }
@@ -141,7 +143,8 @@ enum Snapshot {
                 ? (listEnd ? feed.latest.cards.last { $0.item.isPrompt } : feed.latest.topStory)?.item.title : nil
             let limit: TextSize.Limit? = baseName.hasSuffix("-text-smallest") ? .smallest : baseName.hasSuffix("-text-largest") ? .largest : nil
             let model = NotchModel.preview(feed: feed, mode: mode, viewMode: viewMode, cardIndex: index, dayIndex: day, unread: unread, copied: copied, hovered: hovered, sheetOpen: sheet, waitingStatus: waiting, placement: placement,
-                                           textSize: limit == .smallest ? .small : textSize, textSizeLimit: limit)
+                                           textSize: limit == .smallest ? .small : textSize, textSizeLimit: limit,
+                                           shortcutHints: baseName.hasSuffix("-shortcuts"))
             if baseName.hasSuffix("-open"), feed.days.indices.contains(long.at.day), feed.days[long.at.day].cards.indices.contains(long.at.card) {
                 model.toggleListPrompt(feed.days[long.at.day].cards[long.at.card].item.title)
             }

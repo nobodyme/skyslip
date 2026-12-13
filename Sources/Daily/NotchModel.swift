@@ -31,6 +31,14 @@ final class ListHover: ObservableObject {
     @Published fileprivate(set) var item: String?
 }
 
+/// Whether List shows each item's ⌘1–⌘9 shortcut, while ⌘ is held. Apart from
+/// the model, as `ListHover` is: only the badges watch it, so they come and go
+/// without the rows' text being laid out again.
+@MainActor
+final class ListShortcutHints: ObservableObject {
+    @Published fileprivate(set) var shown = false
+}
+
 /// What the notch shows and why. All state changes go through `state`, while
 /// this class runs its side effects (preferences, timers, network, URLs).
 @MainActor
@@ -44,6 +52,8 @@ final class NotchModel: ObservableObject {
             preferences.viewMode = viewMode
             // The sheet sits over a card; List has none.
             if viewMode != .cards { closeSheet() }
+            // The ⌘1–⌘9 badges are List's alone.
+            if viewMode != .list { showShortcutHints(false) }
         }
     }
 
@@ -173,6 +183,8 @@ final class NotchModel: ObservableObject {
         set { listHover.item = newValue }
     }
     let listHover = ListHover()
+    /// List's ⌘1–⌘9 badges, shown while ⌘ is held (`showShortcutHints`).
+    let shortcutHints = ListShortcutHints()
     /// Where each List item is, by its title, in the List's own coordinates.
     /// Not published: the views report it as they lay out, and only the item
     /// under the pointer changes what's drawn.
@@ -192,7 +204,11 @@ final class NotchModel: ObservableObject {
     /// panel is pulled down: anything that closes the panel closes it too.
     @Published private(set) var whatsNew: WhatsNew.Sheet? {
         // The notes cover the List: no row under them is hovered.
-        didSet { if (oldValue == nil) != (whatsNew == nil) { updateHoveredItem() } }
+        didSet {
+            guard (oldValue == nil) != (whatsNew == nil) else { return }
+            updateHoveredItem()
+            if whatsNew != nil { showShortcutHints(false) }
+        }
     }
     /// The notes the app ships with, read the first time they're needed, and
     /// the version they're compared against. Swapped in snapshots and tests.
@@ -451,9 +467,30 @@ final class NotchModel: ObservableObject {
     func collapse() {
         clearCopiedPrompt()
         showTextSizeLimit(nil)
+        showShortcutHints(false)
         pointerMovedInList(nil)
         mutate { $0.collapse() }
         syncIdleRetry()
+    }
+
+    /// Shows or hides List's ⌘1–⌘9 badges. They show only over the List,
+    /// with nothing covering it.
+    func showShortcutHints(_ shown: Bool) {
+        let shown = shown && mode == .expanded && viewMode == .list && whatsNew == nil
+        guard shortcutHints.shown != shown else { return }
+        shortcutHints.shown = shown
+        DebugHooks.log("shortcutHints \(shown)")
+    }
+
+    /// ⌘1–⌘9 in List: opens the day's item with that number, as a click on it
+    /// would. False when the List isn't showing.
+    func openListItem(number: Int) -> Bool {
+        guard mode == .expanded, viewMode == .list, whatsNew == nil else { return false }
+        showShortcutHints(false)
+        guard let card = day?.cards.first(where: { ListShortcut.number(forItemAt: $0.id) == number }) else { return true }
+        DebugHooks.log("shortcut ⌘\(number) opens item \(card.id + 1)")
+        open(card.item.url)
+        return true
     }
 
     /// ⌘+ (+1) or ⌘− (−1) in List: a size bigger or smaller, or at either end
@@ -840,7 +877,8 @@ final class NotchModel: ObservableObject {
         draggedCard: Int? = nil,
         textSize: TextSize = .default,
         textSizeLimit: TextSize.Limit? = nil,
-        whatsNew: WhatsNew.Sheet? = nil
+        whatsNew: WhatsNew.Sheet? = nil,
+        shortcutHints: Bool = false
     ) -> NotchModel {
         let defaults = UserDefaults(suiteName: "daily-preview")!
         defaults.removePersistentDomain(forName: "daily-preview")
@@ -863,6 +901,7 @@ final class NotchModel: ObservableObject {
             model.draggedItem = model.cards[draggedCard].item
         }
         if let whatsNew { model.whatsNew = whatsNew }
+        model.showShortcutHints(shortcutHints)
         return model
     }
     #endif

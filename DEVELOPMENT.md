@@ -61,7 +61,8 @@ node demo/keyframes.mjs docs/notch-demo.svg /tmp/keyframes.png
 open build/SkySlip.app --env DAILY_DEBUG=1 --env DAILY_CAPTURE_DIR="$HOME/Library/Containers/com.nobodyme.daily/Data/tmp/live"
 scripts/debug.sh expand   # also: cards, list, next, prev, older, newer, today, collapse, hover, hide, menubar, notch, capture, refresh
 scripts/debug.sh clock:2026-12-01T07:30:00+05:30   # pretend it's this time and re-evaluate the 9:00 AM release gate
-scripts/debug.sh key:up   # real key presses (key:down, key:left, key:right, key:t, key:esc, and key:cmd-plus and key:cmd-minus for List's text size)
+scripts/debug.sh key:up   # real key presses (key:down, key:left, key:right, key:t, key:esc, key:cmd-plus and key:cmd-minus for List's text size, and key:cmd-1 to key:cmd-9 to open a List item)
+scripts/debug.sh cmd:down   # ⌘ pressed alone, as a modifier change: List's ⌘1–⌘9 badges show after a moment, and it captures them (cmd:up releases it)
 scripts/debug.sh key-hold:up   # a held key: one press, then 12 repeats at 30 a second, captured halfway (key-hold:up,40 for more)
 scripts/debug.sh burst:list   # run a command (here, switch to List) and capture the screen around the panel as fast as it can for 0.8 s, as burstNN-<frame>-<ms>.png: motion, frame by frame
 scripts/debug.sh watch:list   # run a command and log every main-thread stall over 20 ms for 0.8 s ("main stalls: 0+34ms"), frames an animation would skip. Time with this, not burst:, whose captures cause stalls of their own
