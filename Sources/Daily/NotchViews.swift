@@ -546,14 +546,16 @@ struct DailyList: View {
                 }
                 .padding(.bottom, 16)
 
-                ForEach(day.sections) { section in
+                let firstNumbers = Self.firstIndices(of: day.sections)
+                ForEach(Array(day.sections.enumerated()), id: \.element.id) { sectionIndex, section in
                     Section {
                         // IDs must be unique across the whole stack, not just the section,
                         // or SwiftUI draws only one of two rows that share one.
-                        ForEach(section.items.indices.map { ("\(section.heading)-\($0)", section.items[$0]) }, id: \.0) { _, item in
+                        ForEach(section.items.indices.map { ("\(section.heading)-\($0)", $0, section.items[$0]) }, id: \.0) { _, index, item in
                             // 32pt between posts, and 45pt from a post to the
                             // next section's label, as on the blog
-                            ItemRow(model: model, item: item, colour: section.mark, panel: section.shades.first, sizes: .list.scaled(model.textSize))
+                            ItemRow(model: model, item: item, colour: section.mark, panel: section.shades.first, sizes: .list.scaled(model.textSize),
+                                    shortcut: ListShortcut.number(forItemAt: firstNumbers[sectionIndex] + index))
                                 .padding(.bottom, text.spacing(32))
                         }
                     } header: {
@@ -568,6 +570,15 @@ struct DailyList: View {
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 20)
+    }
+
+    /// Where each section's first item sits in the day, from 0, in page order.
+    private static func firstIndices(of sections: [Feed.Section]) -> [Int] {
+        var next = 0
+        return sections.map { section in
+            defer { next += section.items.count }
+            return next
+        }
     }
 }
 
@@ -723,6 +734,8 @@ struct ItemRow: View {
     /// prompt: the colour of the section's first poster in Cards.
     var panel: String? = nil
     var sizes: ItemSizes = .list
+    /// Its ⌘1–⌘9 shortcut in List, shown over its dot while ⌘ is held.
+    var shortcut: Int? = nil
 
     var body: some View {
         Group {
@@ -771,6 +784,7 @@ struct ItemRow: View {
                 .fill(Theme.dark(colour))
                 .frame(width: 6, height: 6)
                 .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + sizes.bulletLift }
+                .overlay(alignment: .trailing) { shortcutBadge }
             withPostCopy(lineSpacing: sizes.lineSpacing)
         }
         .contentShape(Rectangle())
@@ -785,6 +799,7 @@ struct ItemRow: View {
                     .fill(Theme.dark(colour))
                     .frame(width: 6, height: 6)
                     .alignmentGuide(.firstTextBaseline) { d in d[.bottom] + sizes.bulletLift }
+                    .overlay(alignment: .trailing) { shortcutBadge }
                 withPostCopy(lineSpacing: sizes.promptLineSpacing)
             }
             .contentShape(Rectangle())
@@ -929,6 +944,12 @@ struct ItemRow: View {
         .accessibilityLabel(copied ? "Copied" : "Copy prompt")
     }
 
+    @ViewBuilder private var shortcutBadge: some View {
+        if let shortcut {
+            ShortcutBadge(hints: model.shortcutHints, number: shortcut)
+        }
+    }
+
     private static let panelInset: CGFloat = 14
     fileprivate static let iconTarget: CGFloat = 30
 
@@ -965,6 +986,32 @@ struct ItemRow: View {
                 .replacingOccurrences(of: " ", with: "\u{00A0}")
                 .replacingOccurrences(of: "-", with: "-\u{2060}")
             runs.add(label, size: sizes.source, link: extra.url)
+        }
+    }
+}
+
+/// "⌘1" over a List item's dot while ⌘ is held: the key that opens it. Drawn
+/// in the margin, so the text doesn't move. A view of its own, and the only one
+/// watching `ListShortcutHints`, so ⌘ redraws nine badges and no row.
+private struct ShortcutBadge: View {
+    @ObservedObject var hints: ListShortcutHints
+    let number: Int
+
+    var body: some View {
+        if hints.shown {
+            Text("⌘\(number)")
+                .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(Theme.gist)
+                .padding(.horizontal, 4)
+                .frame(minWidth: 24, minHeight: 17)
+                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.segmentOn))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.border))
+                .fixedSize()
+                // Its right edge just past the dot's, short of the text
+                .offset(x: 3)
+                .transition(.opacity)
+                .accessibilityHidden(true)
         }
     }
 }
