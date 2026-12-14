@@ -226,6 +226,13 @@ final class NotchModel: ObservableObject {
     var appVersion = Product.version
     /// Bumped to rebuild the views from scratch (see NotchController's occlusion handling).
     @Published var renderToken = 0
+    /// True once a collapse to `.hidden` in Notch mode has finished animating,
+    /// so the panel clears its black shape behind the physical notch before
+    /// shrinking its window frame (and stays transparent while resting).
+    @Published private(set) var isHiddenSettled = false
+    /// Called just before `state` mutates to a different mode so NotchController
+    /// can grow the panel before SwiftUI starts animating the new mode.
+    var willChangeMode: ((NotchState) -> Void)?
     /// Set once at launch; nil in snapshots.
     var updates: Updates?
 
@@ -348,7 +355,11 @@ final class NotchModel: ObservableObject {
     /// buttons. Measured by laying out the peek once per top story and top inset,
     /// then reused, since the panel's frame is asked for on every mouse move.
     var peekHeight: CGFloat {
-        guard let day = feed?.latest else { return topInset + 190 }
+        peekHeight(for: feed?.latest)
+    }
+
+    func peekHeight(for day: Feed.Day?) -> CGFloat {
+        guard let day else { return topInset + 190 }
         let key = PeekKey(top: (day.topStory ?? day.cards.first)?.item, count: day.count, topInset: topInset, textSize: textSize)
         if let cached = peekHeightCache, cached.key == key { return cached.height }
         let height = PeekView.height(model: self, day: day)
@@ -858,9 +869,23 @@ final class NotchModel: ObservableObject {
         if copied != nil { copied = nil }
     }
 
+    func setHiddenSettled(_ settled: Bool) {
+        let next = settled && mode == .hidden
+        guard isHiddenSettled != next else { return }
+        isHiddenSettled = next
+    }
+
     private func mutate(caller: String = #function, _ transition: (inout NotchState) -> [NotchState.Effect]) {
         let before = state.phase
-        let effects = transition(&state)
+        var next = state
+        let effects = transition(&next)
+        if next.mode != state.mode {
+            willChangeMode?(next)
+        }
+        if next.mode != .hidden && isHiddenSettled {
+            isHiddenSettled = false
+        }
+        state = next
         if state.mode != .expanded, whatsNew != nil { closeWhatsNew() }
         if state.phase != before {
             DebugHooks.log("phase \(before) -> \(state.phase) (mode=\(state.mode)) from \(caller)")
