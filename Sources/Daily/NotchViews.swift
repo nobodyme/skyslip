@@ -484,7 +484,9 @@ struct DailyList: View {
                 content.frame(maxHeight: .infinity, alignment: .top).clipped()
             }
         } else {
-            ResponsiveScrollView(contentKey: contentKey, onPointer: { [weak model] point in model?.pointerMovedInList(point) }) { content }
+            ResponsiveScrollView(contentKey: contentKey,
+                                 onPointer: { [weak model] point in model?.pointerMovedInList(point) },
+                                 onMake: { [weak model] scroll in model?.listScrollView = scroll }) { content }
         }
     }
 
@@ -507,6 +509,9 @@ struct DailyList: View {
             .coordinateSpace(name: ListItemFramesKey.space)
             .onPreferenceChange(ListItemFramesKey.self) { frames in
                 MainActor.assumeIsolated { model.listItemFrames = frames }
+            }
+            .onPreferenceChange(ListLabelTopsKey.self) { tops in
+                MainActor.assumeIsolated { model.listLabelTops = tops }
             }
     }
 
@@ -565,6 +570,12 @@ struct DailyList: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 13)
                             .padding(.bottom, 14)
+                            // Where ↑ and ↓ bring the section's first item to, label and all
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(key: ListLabelTopsKey.self, value: [section.heading: proxy.frame(in: .named(ListItemFramesKey.space)).minY])
+                                }
+                            }
                     }
                 }
             }
@@ -602,10 +613,13 @@ struct ResponsiveScrollView<Content: View, Key: Equatable>: NSViewRepresentable 
     let content: Content
     let contentKey: Key
     var onPointer: ((CGPoint?) -> Void)?
+    /// Hears the scroll view once it's made, for scrolling it from the keyboard.
+    var onMake: ((NSScrollView) -> Void)?
 
-    init(contentKey: Key, onPointer: ((CGPoint?) -> Void)? = nil, @ViewBuilder content: () -> Content) {
+    init(contentKey: Key, onPointer: ((CGPoint?) -> Void)? = nil, onMake: ((NSScrollView) -> Void)? = nil, @ViewBuilder content: () -> Content) {
         self.contentKey = contentKey
         self.onPointer = onPointer
+        self.onMake = onMake
         self.content = content()
     }
 
@@ -641,6 +655,7 @@ struct ResponsiveScrollView<Content: View, Key: Equatable>: NSViewRepresentable 
         // Scrolling moves the content under a resting pointer
         scroll.contentView.postsBoundsChangedNotifications = onPointer != nil
         context.coordinator.observe(scroll)
+        onMake?(scroll)
         return scroll
     }
 
@@ -1140,6 +1155,16 @@ struct ListItemFramesKey: PreferenceKey {
     static let space = "list"
     static let defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+/// Where each section's label starts, by its heading, in the List's own
+/// coordinates (`ListItemFramesKey.space`): where ↑ and ↓ stop for a section's
+/// first item, so its label comes with it.
+struct ListLabelTopsKey: PreferenceKey {
+    static let defaultValue: [String: CGFloat] = [:]
+    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
         value.merge(nextValue()) { $1 }
     }
 }

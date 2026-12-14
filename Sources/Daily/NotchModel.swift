@@ -193,6 +193,15 @@ final class NotchModel: ObservableObject {
         didSet { if listPointer != nil { updateHoveredItem() } }
     }
     private var listPointer: CGPoint?
+    /// Where each section's label starts, by heading, in the List's own
+    /// coordinates. Not published, like `listItemFrames`: only ↑ and ↓ read it.
+    var listLabelTops: [String: CGFloat] = [:]
+    /// The List's scroll view, for ↑ and ↓ to move (`stepList`). Weak: a
+    /// rebuilt List brings its own.
+    weak var listScrollView: NSScrollView?
+    /// Where an animated ↑ or ↓ is taking the List, until it gets there: a
+    /// quick second press goes on from there, not from partway.
+    private var listScrollTarget: CGFloat?
     /// Long prompts opened past their 7-line fold in List, by their text. Kept
     /// here, not in the view, as the views are rebuilt after every change.
     @Published private(set) var openListPrompts: Set<String> = []
@@ -491,6 +500,38 @@ final class NotchModel: ObservableObject {
         DebugHooks.log("shortcut ⌘\(number) opens item \(card.id + 1)")
         open(card.item.url)
         return true
+    }
+
+    /// ↑ or ↓ in List: the next or previous item to the top, as the same key
+    /// moves Cards a card (`ListKeyScroll`). Animated unless it's a held key's
+    /// repeat or Reduce Motion is on.
+    func stepList(_ move: ScrollPager.Move, animated: Bool) {
+        guard viewMode == .list, whatsNew == nil, let scroll = listScrollView, let document = scroll.documentView else { return }
+        let clip = scroll.contentView
+        let viewport = clip.bounds.height
+        let maxOffset = max(0, document.frame.height - viewport)
+        let offset = listScrollTarget ?? clip.bounds.origin.y
+        let stops = ListKeyScroll.stops(labelTops: listLabelTops.values.map(Double.init), itemTops: listItemFrames.values.map { Double($0.minY) })
+        guard let target = ListKeyScroll.target(from: Double(offset), forward: move == .next, stops: stops, viewport: Double(viewport), maxOffset: Double(maxOffset)) else { return }
+        let origin = NSPoint(x: clip.bounds.origin.x, y: CGFloat(target))
+        DebugHooks.log("list step \(move) \(Int(offset)) -> \(Int(target)) of \(Int(maxOffset))")
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            listScrollTarget = origin.y
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.2
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                clip.animator().setBoundsOrigin(origin)
+            }, completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.listScrollTarget == origin.y else { return }
+                    self.listScrollTarget = nil
+                }
+            })
+        } else {
+            listScrollTarget = nil
+            clip.setBoundsOrigin(origin)
+        }
+        scroll.reflectScrolledClipView(clip)
     }
 
     /// ⌘+ (+1) or ⌘− (−1) in List: a size bigger or smaller, or at either end

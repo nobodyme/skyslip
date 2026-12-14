@@ -6,7 +6,8 @@ import Foundation
 public enum CardArrowKeys: String, CaseIterable, Sendable {
     /// ↑ for the next card, ↓ for the previous one: the arrow points the way
     /// the card moves, like pushing a phone feed up with a finger. The default,
-    /// and the blog's keys.
+    /// and the blog's keys. In List, ↑ brings the next item up the same way
+    /// (`ListKeyScroll`).
     case upForNext
     /// ↓ for the next card, ↑ for the previous one: the arrow points the way
     /// you travel through the day, like ↓ in a list.
