@@ -98,7 +98,8 @@ final class NotchModel: ObservableObject {
         viewMode = view
         preparedView = nil
     }
-    /// Which of ↑ and ↓ brings the next card, swapped from the right-click menu.
+    /// Which of ↑ and ↓ shows what's next in Cards and List, swapped from the
+    /// right-click menu.
     @Published var cardArrowKeys: CardArrowKeys {
         didSet {
             preferences.cardArrowKeys = cardArrowKeys

@@ -136,9 +136,10 @@ struct NotchMenu: View {
     }
 }
 
-/// "Natural arrow keys", ticked by default: ↑ brings the next card, as a finger
-/// pushes a feed up. Unticked, ↓ does. Worded like the Mac's "Natural scrolling",
-/// with a line under it saying what it means where menus can show one.
+/// "Natural arrow keys", ticked by default: ↑ shows what's next in Cards and
+/// List, as a finger pushes a feed up. Unticked, ↓ does. Worded like the Mac's
+/// "Natural scrolling", with a line under it saying what it means where menus
+/// can show one.
 struct NaturalArrowKeysToggle: View {
     @ObservedObject var model: NotchModel
 

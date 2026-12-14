@@ -66,7 +66,7 @@ scripts/debug.sh cmd:down   # ⌘ pressed alone, as a modifier change: List's �
 scripts/debug.sh key-hold:up   # a held key: one press, then 12 repeats at 30 a second, captured halfway (key-hold:up,40 for more)
 scripts/debug.sh burst:list   # run a command (here, switch to List) and capture the screen around the panel as fast as it can for 0.8 s, as burstNN-<frame>-<ms>.png: motion, frame by frame
 scripts/debug.sh watch:list   # run a command and log every main-thread stall over 20 ms for 0.8 s ("main stalls: 0+34ms"), frames an animation would skip. Time with this, not burst:, whose captures cause stalls of their own
-scripts/debug.sh swap-arrows   # the menu's "Natural arrow keys" toggle, which swaps what ↑ and ↓ do in Cards
+scripts/debug.sh swap-arrows   # the menu's "Natural arrow keys" toggle, which swaps what ↑ and ↓ do in Cards and List
 scripts/debug.sh text:small   # the menu's List Text Size (also text:medium, text:large)
 scripts/debug.sh click:215,190   # a real click, in points from the top-left of the black shape (also for drag:, menu@ and menu-click@)
 scripts/debug.sh drag:340,300,-120   # a real mouse drag on the card (negative is up)
