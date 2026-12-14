@@ -822,7 +822,8 @@ final class NotchController {
     /// Esc closes. ⌘C copies the List item under the pointer, or the card in
     /// front, as its Copy icon would. In Cards, ↑ brings the next card up from below and ↓ the
     /// previous one back down, like a phone feed, unless the arrows are switched
-    /// from the menu (`CardArrowKeys`). ←/→ move between days and T jumps back
+    /// from the menu (`CardArrowKeys`). In List, the same keys bring the next or
+    /// previous item to the top, the same way round (`ListKeyScroll`). ←/→ move between days and T jumps back
     /// to today. These are the blog's keys. A held key's repeats don't animate.
     /// A swipe or the scroll wheel pages the cards too, one card per swipe, and
     /// a sideways swipe changes the day, in Cards and List.
@@ -885,8 +886,8 @@ final class NotchController {
                     if model.isSheetOpen { model.closeSheet() } else { model.collapse() }
                 case 123: model.showOlderDay() // ←
                 case 124: model.showNewerDay() // →
-                case 126: if model.viewMode == .cards { moveCard(model.cardArrowKeys.move(for: .up)) } // ↑
-                case 125: if model.viewMode == .cards { moveCard(model.cardArrowKeys.move(for: .down)) } // ↓
+                case 126: moveCardOrList(model.cardArrowKeys.move(for: .up), isARepeat: event.isARepeat) // ↑
+                case 125: moveCardOrList(model.cardArrowKeys.move(for: .down), isARepeat: event.isARepeat) // ↓
                 default: break
                 }
             }
@@ -959,6 +960,14 @@ final class NotchController {
         case .older:
             guard let feed = model.feed, case .day = feed.older(than: model.state.dayIndex) else { return }
             model.showOlderDay()
+        }
+    }
+
+    /// ↑ or ↓: a card in Cards, an item in List, the same way in both.
+    private func moveCardOrList(_ move: ScrollPager.Move, isARepeat: Bool) {
+        switch model.viewMode {
+        case .cards: moveCard(move)
+        case .list: model.stepList(move, animated: !isARepeat)
         }
     }
 

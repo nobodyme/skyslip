@@ -6,6 +6,8 @@ How to write a note, and how a release stamps `## Next` with its version, is in 
 
 ## Next
 
+- **Arrow keys in List.** ↑ and ↓ move List one story at a time, the same way round as in Cards. <!-- icon: arrow.up.arrow.down -->
+
 ## 1.0.2
 
 - **Open a story from the keyboard.** In List, ⌘1 to ⌘9 open the day's first nine stories. Hold ⌘ to see their numbers. <!-- icon: command -->
