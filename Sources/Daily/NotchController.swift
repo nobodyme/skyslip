@@ -18,6 +18,7 @@ final class NotchPanel: NSPanel {
         isMovable = false
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
+        animationBehavior = .none
         acceptsMouseMovedEvents = true
     }
 
@@ -87,6 +88,9 @@ final class NotchController {
     private var cancellables: Set<AnyCancellable> = []
     private var scrollPager = ScrollPager()
     private var shrinkTimer: Timer?
+    /// Counts shrink passes so a deferred post-commit frame shrink overtaken by
+    /// a newer state change does nothing.
+    private var shrinkGeneration = 0
     /// The wait before the pill shows for a pointer on the notch (`HoverDwell`).
     private var hoverDwell = HoverDwell()
     private var hoverTimer: Timer?
@@ -148,6 +152,7 @@ final class NotchController {
         }
         // No mouse-moved events come during a drag: the drag says where it is.
         model.dragOutMoved = { [weak self] point in self?.passClicksOutsideShape(at: point) }
+        model.willChangeMode = { [weak self] next in self?.growPanelBeforeModeChange(to: next) }
         model.hideBeforePlacementChange = { [weak self] change in
             guard let self else { return change() }
             self.fadeOutForPlacement(then: change)
@@ -270,6 +275,7 @@ final class NotchController {
     func reposition() {
         shrinkTimer?.invalidate()
         shrinkTimer = nil
+        shrinkGeneration += 1
         resolveScreen()
         guard screen != nil else { return }
         if model.placement == .menuBar && model.mode != .peek && model.mode != .expanded {
@@ -431,7 +437,37 @@ final class NotchController {
         if model.placement == .menuBar && waitForIcon() { return }
         let span = model.placement == .menuBar ? menuBarPlace()?.span : nil
         if model.menuBarSpan != span { model.menuBarSpan = span }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.duration = 0
+        NSAnimationContext.current.allowsImplicitAnimation = false
         panel.setFrame(frame, display: display)
+        NSAnimationContext.endGrouping()
+        CATransaction.commit()
+    }
+
+    /// Growing the panel before `model.state` changes ensures SwiftUI starts the
+    /// `.panelOpen` spring inside the final window bounds instead of resizing the
+    /// window mid-animation (which snapped the shape's centre to mid-screen).
+    private func growPanelBeforeModeChange(to next: NotchState) {
+        guard model.placement == .notch else { return }
+        let target: CGSize
+        switch next.mode {
+        case .hidden, .pill:
+            target = NotchLayout.size(for: next.mode, model: model)
+        case .peek:
+            target = CGSize(width: NotchLayout.peekWidth, height: model.peekHeight(for: next.feed?.latest))
+        case .expanded:
+            target = NotchLayout.panelSize(for: .expanded, model: model, showsWaitingLine: next.dayIndex == 0 && model.waitingStatus != nil)
+        }
+        let room = CGSize(width: max(target.width, panel.frame.width), height: max(target.height, panel.frame.height))
+        guard room != panel.frame.size else { return }
+        shrinkTimer?.invalidate()
+        shrinkTimer = nil
+        shrinkGeneration += 1
+        if debugHooks != nil { DebugHooks.log("grow \(Int(room.width))x\(Int(room.height)) from \(Int(panel.frame.width))x\(Int(panel.frame.height)) before \(next.mode)") }
+        setPanelFrame(frame(for: room), display: true)
     }
 
     /// A new menu bar icon starts below the bottom of the screen, and macOS
@@ -535,8 +571,12 @@ final class NotchController {
         if !isShown && mode != .hidden { appearedAt = ProcessInfo.processInfo.systemUptime }
         shrinkTimer?.invalidate()
         shrinkTimer = nil
+        shrinkGeneration += 1
         rebuildTimer?.invalidate()
         rebuildTimer = nil
+        if mode != .hidden && model.isHiddenSettled {
+            model.setHiddenSettled(false)
+        }
         if mode != .expanded {
             scrollPager.reset()
         }
@@ -640,6 +680,9 @@ final class NotchController {
                     if self.debugHooks != nil { DebugHooks.log("no safeguard rebuild: the panel was on screen throughout") }
                     return
                 }
+                if mode == .hidden, self.model.placement == .notch {
+                    self.model.setHiddenSettled(true)
+                }
                 self.model.renderToken += 1
             }
         }
@@ -654,23 +697,56 @@ final class NotchController {
     private func fit(_ target: CGSize, stillCurrent: @escaping () -> Bool) {
         shrinkTimer?.invalidate()
         shrinkTimer = nil
+        shrinkGeneration += 1
+        let generation = shrinkGeneration
         let room = CGSize(width: max(target.width, panel.frame.width), height: max(target.height, panel.frame.height))
         if debugHooks != nil { DebugHooks.log("fit \(Int(target.width))x\(Int(target.height)) from \(Int(panel.frame.width))x\(Int(panel.frame.height))") }
         if room != panel.frame.size {
             setPanelFrame(frame(for: room), display: true)
         }
         if room != target {
-            let timer = Timer(timeInterval: 0.4, repeats: false) { [weak self] _ in
+            // Wait past `.panelClose` (critically damped 0.28 s spring settles
+            // below 0.1 pt by 0.5 s) so the window never resizes mid-spring.
+            let timer = Timer(timeInterval: 0.5, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, stillCurrent() else { return }
+                    guard let self, generation == self.shrinkGeneration, stillCurrent() else { return }
                     self.shrinkTimer = nil
-                    self.setPanelFrame(self.frame(for: self.model.mode), display: true)
-                    if self.debugHooks != nil { DebugHooks.log("fitted \(Int(self.panel.frame.width))x\(Int(self.panel.frame.height))") }
+                    if self.model.placement == .notch && self.model.mode == .hidden {
+                        // Clear the hidden notch fill behind the physical notch
+                        // and let SwiftUI commit that transparent frame before
+                        // shrinking the window, so shrinking from expanded back
+                        // to hidden can never stretch or flash black pixels.
+                        self.rebuildTimer?.invalidate()
+                        self.rebuildTimer = nil
+                        self.model.setHiddenSettled(true)
+                        self.model.renderToken += 1
+                        self.afterNextCommit { [weak self] in
+                            guard let self, generation == self.shrinkGeneration, stillCurrent(),
+                                  self.model.mode == .hidden, self.model.isHiddenSettled else { return }
+                            self.setPanelFrame(self.frame(for: self.model.mode), display: true)
+                            if self.debugHooks != nil { DebugHooks.log("fitted \(Int(self.panel.frame.width))x\(Int(self.panel.frame.height))") }
+                        }
+                    } else {
+                        self.setPanelFrame(self.frame(for: self.model.mode), display: true)
+                        if self.debugHooks != nil { DebugHooks.log("fitted \(Int(self.panel.frame.width))x\(Int(self.panel.frame.height))") }
+                    }
                 }
             }
             RunLoop.main.add(timer, forMode: .common)
             shrinkTimer = timer
         }
+    }
+
+    /// Runs `work` on the next main run-loop turn after SwiftUI finishes
+    /// committing the current turn's view updates (using `.commonModes` so
+    /// collapsing still finishes cleanly while a modal alert is open).
+    private func afterNextCommit(_ work: @escaping @MainActor () -> Void) {
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max) { _, _ in
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated { work() }
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
 
     private func installLocalInputMonitor() {
