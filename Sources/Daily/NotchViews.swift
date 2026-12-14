@@ -26,6 +26,9 @@ struct NotchRootView: View {
         // does between modes, and when the "Showing …" line comes or goes.
         .animation(reduceMotion ? .reducedMotion : .panelOpen, value: model.viewMode)
         .animation(reduceMotion ? nil : .panelOpen, value: model.showsWaitingLine)
+        // Outside `.animation(..., value: model.mode)` so hiding/restoring the
+        // settled hidden shape behind the physical notch snaps without fading.
+        .opacity(model.placement == .notch && model.isHiddenSettled ? 0 : 1)
         .onChange(of: model.mode, initial: true) { _, mode in shownMode = mode }
         .environment(\.openURL, OpenURLAction { url in
             model.follow(url)
