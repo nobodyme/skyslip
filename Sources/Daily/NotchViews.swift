@@ -113,10 +113,6 @@ struct NotchMenu: View {
     @ObservedObject var model: NotchModel
 
     var body: some View {
-        Button("Check for news now") { Task { await model.refresh() } }
-        if let day = model.day {
-            Button("Open \(DayFormat.weekday(day.date)) on the blog") { model.open(day.url) }
-        }
         Toggle("Open at login", isOn: Binding(get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))
         Button(model.movePlacementTitle) {
             model.setPlacement(model.placement == .menuBar ? .notch : .menuBar)
