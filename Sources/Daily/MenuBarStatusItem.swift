@@ -123,10 +123,6 @@ final class MenuBarStatusItem: NSObject {
 
     private func buildMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(makeItem("Check for news now", action: #selector(refreshNow)))
-        if let day = model.day {
-            menu.addItem(makeItem("Open \(DayFormat.weekday(day.date)) on the blog", action: #selector(openDayOnBlog)))
-        }
         let login = makeItem("Open at login", action: #selector(toggleLoginItem))
         login.state = model.opensAtLogin ? .on : .off
         menu.addItem(login)
@@ -170,8 +166,6 @@ final class MenuBarStatusItem: NSObject {
         return item
     }
 
-    @objc private func refreshNow() { Task { await model.refresh() } }
-    @objc private func openDayOnBlog() { if let day = model.day { model.open(day.url) } }
     @objc private func toggleLoginItem() { model.setOpensAtLogin(!model.opensAtLogin) }
     @objc private func togglePlacement() { model.setPlacement(model.placement == .menuBar ? .notch : .menuBar) }
     @objc private func swapCardArrows() { model.cardArrowKeys = model.cardArrowKeys.swapped }
